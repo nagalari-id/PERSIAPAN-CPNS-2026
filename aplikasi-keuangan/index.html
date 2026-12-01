@@ -619,7 +619,7 @@ function vRiwayat() {
 function vAnggaran() {
   const m = S.bulan, A = S.cfg.anggaran;
   const items = keluarAktif(m), rencanaK = sum(items, "jumlah"), nyata = sum(txBulan(m).filter(isKeluar), "jumlah");
-  const lain = sum(txBulan(m).filter(t => isKeluar(t) && !items.some(p => p.id === t.pos)), "jumlah");
+  const lainTx = sortTx(txBulan(m).filter(t => isKeluar(t) && !items.some(p => p.id === t.pos))), lain = sum(lainTx, "jumlah");
   const pctAll = rencanaK ? nyata / rencanaK : 0;
   const groups = Object.keys(KEL).map(k => ({ k, items: items.filter(p => (p.kelompok || "variabel") === k) })).filter(g => g.items.length);
   const itemRow = p => {
@@ -632,7 +632,10 @@ function vAnggaran() {
     <div class="bar" style="background:var(--hero-line)"><i class="${pctAll > 1 ? "over" : ""}" style="width:${Math.min(100, pctAll * 100)}%"></i></div>
     <div class="hero-row" style="margin-top:14px"><div><div class="k">Pemasukan</div><div class="v amt">${rpJt(totalMasuk())}</div></div><div><div class="k">Terpakai / anggaran</div><div class="v amt">${rpJt(nyata)} / ${rpJt(rencanaK)}</div></div></div>
   </section>
-  ${lain ? `<div class="callout">${ic("alert")}<span><b class="amt">${rp(lain)}</b> tercatat di luar pos anggaran bulan ini.</span></div>` : ""}
+  ${lainTx.length ? `<section class="card"><div class="card-h"><h2>Di luar anggaran</h2><span class="amt down" style="font-weight:600">${rp(lain)}</span></div>
+    <p class="note" style="margin:-6px 0 6px">${lainTx.length} pengeluaran tidak masuk pos mana pun. Ketuk untuk ubah pos atau catatannya.</p>
+    ${lainTx.map(t => { const a = akunById(t.akun); return `<div class="row tap" data-act="edit-tx" data-id="${esc(t.id)}"><span class="ib bad">${ic("alert")}</span><div class="main"><div class="t">${esc(t.catatan || "Tanpa catatan")}</div><div class="s">${esc(dLabel(t.tanggal))} · ${esc(a ? a.nama : "Akun terhapus")}</div></div><div class="r amt down">−${rp(t.jumlah)}</div></div>`; }).join("")}
+  </section>` : ""}
   ${groups.map(g => `<section class="card"><div class="card-h"><h2>${KEL[g.k]}</h2><span class="amt" style="font-weight:600">${rp(sum(g.items, "jumlah"))}</span></div>${g.items.map(itemRow).join("")}</section>`).join("")}
   ${selesai.length ? `<section class="card"><div class="card-h"><h2>Sudah lunas</h2></div>${selesai.map(p => `<div class="row"><span class="ib lime">${ic("check")}</span><div class="main"><div class="t">${esc(p.nama)}</div><div class="s">Lunas ${mLabel(p.bulanTerakhir, true)}</div></div><div class="r amt up">+${rp(p.jumlah)}<small>per bulan</small></div></div>`).join("")}</section>` : ""}
   <section class="card"><div class="card-h"><h2>Pemasukan</h2><span class="amt" style="font-weight:600">${rp(totalMasuk())}</span></div>${A.pemasukan.map(p => { const r = realisasi(p.id, m, "masuk"); return `<div class="row"><span class="ib lime">${ic(posIcon(p.nama, "masuk"))}</span><div class="main"><div class="t">${esc(p.nama)}</div><div class="s amt">rencana ${rp(p.jumlah)}</div></div><div class="r amt ${r ? "up" : "mut"}">${r ? rp(r) : '<span style="font-weight:500;font-size:13px">belum masuk</span>'}</div></div>`; }).join("") || '<p class="note">Belum ada sumber pemasukan.</p>'}</section>
