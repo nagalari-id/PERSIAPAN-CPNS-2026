@@ -419,9 +419,14 @@ function rencana() {
   const cur = curMonth();
   const P = pots().map(p => Object.assign(p, { start: p.saved, done: p.target > 0 && p.saved >= p.target ? "sudah" : null, setor: {} }));
   const setorIni = setorKe(potAkunIds(), cur), rows = [];
+  // this month: add extra income (THR, bonus, gifts) and subtract spending outside the plan
+  const tbIni = txBulan(cur), aktifIni = keluarAktif(cur), incIds = new Set(S.cfg.anggaran.pemasukan.map(p => p.id));
+  const masukLain = sum(tbIni.filter(t => t.tipe === "masuk" && !incIds.has(t.pos)), "jumlah");
+  const keluarLain = sum(tbIni.filter(t => isKeluar(t) && !aktifIni.some(p => p.id === t.pos)), "jumlah");
+  const lebih = sum(aktifIni, p => Math.max(0, realisasi(p.id, cur) - p.jumlah));
   for (let i = 0; i < 72; i++) {
     const m = addMonth(cur, i), sisa = sisaRencana(m);
-    let avail = Math.max(0, sisa); if (i === 0) avail = Math.max(0, avail - setorIni);
+    let avail = Math.max(0, sisa); if (i === 0) avail = Math.max(0, sisa + masukLain - keluarLain - lebih - setorIni);
     const row = { m, sisa, alloc: {}, bebas: 0 };
     for (const p of P) {
       if (p.done || !p.target) continue;
@@ -672,6 +677,7 @@ function vRencana() {
     <div class="hero-row" style="margin-top:14px"><div><div class="k">Terkumpul</div><div class="v amt">${rpJt(totS)}</div></div><div><div class="k">Semua tercapai</div><div class="v">${R.P.length && R.P.every(p => p.done) ? esc(mLabel(R.P.map(p => p.done === "sudah" ? cur : p.done).sort().pop(), true)) : "–"}</div></div></div>
   </section>
   <div class="callout" style="background:var(--lime-soft)">${ic("check")}<span>Urutan pengisian: ${R.P.map(p => esc(p.nama)).join(" → ")}. Sisa uang tiap bulan mengisi target satu per satu sesuai urutan ini.</span></div>
+  <button class="btn block" data-act="tambahan">${ic("gift")}Ada THR, gaji ke-13, atau bonus? Bagi ke target</button>
   ${R.P.map(p => goalCard(p, R)).join("")}
   ${d.langkah.length ? `<section class="card"><div class="card-h"><h2>Langkah dana darurat</h2></div>${d.langkah.map((l, i) => `<label class="check ${l.selesai ? "done" : ""}"><input type="checkbox" data-act="langkah" data-i="${i}" ${l.selesai ? "checked" : ""}><span>${esc(l.teks)}</span></label>`).join("")}</section>` : ""}
   ${used.length ? `<section class="card"><div class="card-h"><h2>Jadwal setoran per bulan</h2></div>
@@ -916,6 +922,50 @@ function openTambah(list) {
     });
   });
 }
+/* split a windfall (THR, 13th salary, bonus) across the goals in priority order */
+function openTambahan() {
+  const ids = potAkunIds();
+  const src = S.cfg.akun.filter(a => LIKUID.includes(a.jenis) && !ids.has(a.id));
+  const st = { jumlah: 0, jenis: "THR", kebutuhan: 20, akun: (src[0] || {}).id || "", catat: true };
+  const plan = () => {
+    const P = rencana().P.filter(p => p.done !== "sudah" && p.ids.length);
+    let sisa = Math.round(st.jumlah * (1 - st.kebutuhan / 100)); const out = [];
+    for (const p of P) { if (sisa <= 0) break; const give = Math.min(sisa, Math.max(0, p.target - p.start)); if (give > 0) { out.push({ p, give }); sisa -= give; } }
+    return { out, keep: st.jumlah - sum(out, "give") };
+  };
+  const draw = box => {
+    const pl = plan();
+    box.innerHTML = `<h3>Bagi uang tambahan</h3><form class="form" id="thForm" novalidate>
+      <div class="segbtn" role="group" aria-label="Jenis uang tambahan">${["THR", "Gaji ke-13", "Bonus"].map(k => `<button type="button" data-j="${k}" class="${st.jenis === k ? "on" : ""}">${k}</button>`).join("")}</div>
+      ${lbl("Jumlah yang masuk", `<input class="input big" id="thJumlah" inputmode="numeric" value="${st.jumlah ? nf.format(st.jumlah) : ""}" placeholder="Rp 0">`)}
+      <div class="grid2">${lbl("Masuk ke rekening", `<select class="input" id="thAkun">${src.map(a => `<option value="${esc(a.id)}" ${a.id === st.akun ? "selected" : ""}>${esc(a.nama)}</option>`).join("")}</select>`)}
+      ${lbl("Untuk kebutuhan / dipakai", `<select class="input" id="thKeb">${[0, 10, 20, 30, 40, 50].map(v => `<option value="${v}" ${v === st.kebutuhan ? "selected" : ""}>${v}%</option>`).join("")}</select>`)}</div>
+      <div class="sub-ed">${st.jumlah ? `${pl.out.map(o => `<div class="row"><span class="ib">${ic(TJ_IC[o.p.jenis] || "piggy")}</span><div class="main"><div class="t">${esc(o.p.nama)}</div><div class="s">${esc((akunById(o.p.ids[0]) || {}).nama || "")}</div></div><div class="r amt">${rp(o.give)}</div></div>`).join("")}
+        <div class="row"><span class="ib">${ic("wallet")}</span><div class="main"><div class="t">Tetap di rekening</div><div class="s">kebutuhan ${st.kebutuhan}%${pl.keep > Math.round(st.jumlah * st.kebutuhan / 100) ? " + sisa setelah semua target penuh" : ""}</div></div><div class="r amt">${rp(pl.keep)}</div></div>` : '<p class="note" style="margin:10px 0">Isi jumlahnya untuk melihat pembagian ke target sesuai urutan prioritas.</p>'}</div>
+      <label class="check" style="border:0;padding:0"><input type="checkbox" id="thCatat" ${st.catat ? "checked" : ""}><span>Catat juga uang ini sebagai pemasukan (centang kalau belum dicatat)</span></label>
+      <p class="note down" id="thErr" hidden></p>
+      <div class="actions"><span class="sp"></span><button type="button" class="btn" id="thBatal">Batal</button><button class="btn primary">Catat setoran</button></div></form>`;
+    const jm = $("#thJumlah", box);
+    jm.addEventListener("change", () => { st.jumlah = parseRp(jm.value); draw(box); setTimeout(() => { const n = $("#thJumlah", box); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 0); });
+    $("#thAkun", box).addEventListener("change", e => { st.akun = e.target.value; });
+    $("#thKeb", box).addEventListener("change", e => { st.kebutuhan = Number(e.target.value); st.jumlah = parseRp(jm.value); draw(box); });
+    $("#thCatat", box).addEventListener("change", e => { st.catat = e.target.checked; });
+    box.querySelectorAll("[data-j]").forEach(b => b.addEventListener("click", () => { st.jenis = b.dataset.j; st.jumlah = parseRp(jm.value); draw(box); }));
+    $("#thBatal", box).addEventListener("click", closeSheet);
+    $("#thForm", box).addEventListener("submit", async e => {
+      e.preventDefault(); st.jumlah = parseRp(jm.value);
+      const err = $("#thErr", box);
+      if (!st.jumlah) { err.textContent = "Isi jumlah uang yang masuk."; err.hidden = false; return; }
+      if (!st.akun) { err.textContent = "Pilih rekening tempat uang masuk."; err.hidden = false; return; }
+      const pl2 = plan(), tgl = todayStr(); let t0 = Date.now();
+      closeSheet();
+      if (st.catat) await saveTx({ id: uid(), tipe: "masuk", tanggal: tgl, jumlah: st.jumlah, akun: st.akun, pos: "", catatan: st.jenis, dibuat: t0++ });
+      for (const o of pl2.out) await saveTx({ id: uid(), tipe: "transfer", tanggal: tgl, jumlah: o.give, akun: st.akun, keAkun: o.p.ids[0], catatan: st.jenis + " untuk " + o.p.nama.toLowerCase(), dibuat: t0++ });
+      toast(pl2.out.length ? `${st.jenis} dibagi ke ${pl2.out.length} target` : `${st.jenis} dicatat`);
+    });
+  };
+  openSheet("", draw);
+}
 function openNilai(id) {
   const a = akunById(id); if (!a) return;
   openSheet(`<h3>${esc(a.nama)}</h3><form class="form" id="nf" novalidate>${lbl(LIKUID.includes(a.jenis) ? "Saldo sekarang" : "Nilai pasar sekarang", `<input class="input big" id="nv" inputmode="numeric" value="${nf.format(saldo(a))}">`)}
@@ -996,6 +1046,7 @@ $("#view").addEventListener("click", e => {
   else if (act === "emas") openEmas();
   else if (act === "bayar") { const p = S.cfg.anggaran.pengeluaran.find(x => x.id === b.dataset.id); if (p) openTx(null, { tipe: "keluar", pos: p.id, jumlah: p.jumlah, catatan: "Cicilan " + mLabel(curMonth(), true) }); }
   else if (act === "setor-pot") setorPot(b.dataset.key);
+  else if (act === "tambahan") openTambahan();
   else if (act === "selesai" || act === "aktifkan") { const c = clone(S.cfg); const g = c.tujuan.find(x => x.id === b.dataset.id); if (g) { g.selesai = act === "selesai"; saveCfg(c); toast(act === "selesai" ? "Ditandai sudah terpakai" : "Target aktif lagi"); } }
   else if (act === "langkah") { const c = clone(S.cfg); const l = c.darurat.langkah[Number(b.dataset.i)]; if (l) { l.selesai = b.checked; saveCfg(c); } }
   else if (act === "mulai") { saveCfg(cfgKosong()); location.hash = "#atur"; }
