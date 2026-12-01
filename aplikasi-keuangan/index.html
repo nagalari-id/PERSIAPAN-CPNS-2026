@@ -196,7 +196,8 @@ nav.tabs .plus svg.i{width:26px;height:26px;stroke-width:2.4}
 .input.big{font-family:var(--display);font-size:26px;font-weight:600;padding:12px 14px}
 textarea.input{min-height:110px;font-family:ui-monospace,Menlo,monospace;font-size:12px}
 .segbtn{display:grid;grid-template-columns:repeat(3,1fr);background:var(--sunk);border-radius:99px;padding:4px;gap:4px}
-.segbtn button{border:0;background:transparent;border-radius:99px;padding:9px;font-weight:600;color:var(--muted)}
+.segbtn button{border:0;background:transparent;border-radius:99px;padding:9px;font-weight:600;color:var(--muted);display:inline-flex;align-items:center;justify-content:center;gap:6px;min-width:0}
+.segbtn button svg.i{width:16px;height:16px}
 .segbtn button.on{background:var(--ink);color:var(--bg)}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:4px}
@@ -236,6 +237,7 @@ textarea.input{min-height:110px;font-family:ui-monospace,Menlo,monospace;font-si
 <header class="top"><div class="wrap">
   <div class="avatar" aria-hidden="true">D</div>
   <div class="hello" id="hello"><small>Catatan Keuangan</small><b>Daffa</b></div>
+  <button class="iconbtn" id="btnTema" aria-label="Ganti mode tampilan"><svg class="i"><use href="#i-moon"/></svg></button>
   <a class="iconbtn" href="#atur" id="btnAtur" aria-label="Atur data"><svg class="i"><use href="#i-gear"/></svg></a>
 </div><div class="wrap"><div class="sync" id="status"><span class="dot"></span>Memuat…</div></div></header>
 <main><div class="wrap" id="view"><div class="card empty"><b>Memuat data…</b>Sebentar, catatan keuanganmu sedang diambil.</div></div></main>
@@ -282,6 +284,9 @@ textarea.input{min-height:110px;font-family:ui-monospace,Menlo,monospace;font-si
 <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/></symbol>
 <symbol id="i-tag" viewBox="0 0 24 24"><path d="M3 12V4h8l10 10-8 8z"/><path d="M7.5 7.5h.01"/></symbol>
 <symbol id="i-gift" viewBox="0 0 24 24"><rect x="3" y="8" width="18" height="4" rx="1"/><path d="M5 12v9h14v-9M12 8v13M12 8S10.5 3 8 4.5 9 8 12 8zM12 8s1.5-5 4-3.5S15 8 12 8z"/></symbol>
+<symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+<symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/></symbol>
+<symbol id="i-auto" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/></symbol>
 <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 9v4M12 17h.01M10.3 3.9L2 18a2 2 0 0 0 1.7 3h16.6a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></symbol>
 </defs></svg>
 
@@ -327,6 +332,25 @@ function posIcon(nama, tipe) {
 const S = { mode: "loading", db: null, cfg: null, tx: [], route: "beranda", bulan: curMonth(), draft: null, dirty: false, loadFail: false, hide: false };
 const LS_KEY = "kantong-keuangan-v1";
 try { S.hide = localStorage.getItem("ckd-sembunyi") === "1"; } catch (e) { /* ignore */ }
+
+/* ---------- theme: auto (follows device / Claude) · light · dark ---------- */
+const HOST_THEME = document.documentElement.getAttribute("data-theme");
+const TEMA = { auto: "Otomatis", light: "Terang", dark: "Gelap" };
+let tema = "auto";
+try { tema = localStorage.getItem("ckd-tema") || "auto"; } catch (e) { /* ignore */ }
+if (!TEMA[tema]) tema = "auto";
+const darkMQ = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+function temaGelap() { const t = tema === "auto" ? (document.documentElement.getAttribute("data-theme") || (darkMQ && darkMQ.matches ? "dark" : "light")) : tema; return t === "dark"; }
+function terapkanTema() {
+  const root = document.documentElement;
+  if (tema === "auto") { if (HOST_THEME) root.setAttribute("data-theme", HOST_THEME); else root.removeAttribute("data-theme"); }
+  else root.setAttribute("data-theme", tema);
+  const btn = document.getElementById("btnTema");
+  if (btn) { btn.innerHTML = `<svg class="i"><use href="#i-${tema === "auto" ? "auto" : temaGelap() ? "moon" : "sun"}"/></svg>`; btn.setAttribute("aria-label", "Mode tampilan: " + TEMA[tema] + ". Ketuk untuk ganti."); btn.title = "Mode " + TEMA[tema]; }
+}
+function setTema(t) { tema = t; try { localStorage.setItem("ckd-tema", t); } catch (e) { /* ignore */ } terapkanTema(); }
+terapkanTema();
+if (darkMQ && darkMQ.addEventListener) darkMQ.addEventListener("change", terapkanTema);
 
 function normal(c) {
   c = c && typeof c === "object" ? clone(c) : {};
@@ -691,6 +715,9 @@ function vAtur() {
   const cicOpts = { "": "Tidak terhubung" }; D.anggaran.pengeluaran.filter(p => p.kelompok === "cicilan").forEach(p => cicOpts[p.id] = p.nama);
   const akunOpts = { "": "Belum dipilih" }; D.akun.forEach(a => akunOpts[a.id] = a.nama || "Tanpa nama");
   return `<div class="stack">
+  <section class="card"><div class="card-h"><h2>Tampilan</h2></div>
+    <div class="segbtn" role="group" aria-label="Mode tampilan">${Object.entries(TEMA).map(([k, l]) => `<button type="button" data-act="tema" data-t="${k}" class="${tema === k ? "on" : ""}">${ic(k === "auto" ? "auto" : k === "dark" ? "moon" : "sun")} ${l}</button>`).join("")}</div>
+    <p class="note">Otomatis mengikuti pengaturan HP atau Claude. Pilihan ini tersimpan di perangkat ini.</p></section>
   <section class="card"><div class="card-h"><h2>Rekening &amp; investasi</h2>${addBtn("akun")}</div>
     ${D.akun.map((a, i) => `<div class="ed"><div class="c2">${lbl("Nama", inp(`akun.${i}.nama`))}${lbl("Jenis", sel(`akun.${i}.jenis`, JENIS))}</div>
       <div class="c3">${lbl("Saldo / nilai sekarang", inp(`akun.${i}.saldoKini`, "rp"))}<label class="inl"><input type="checkbox" data-b="akun.${i}.darurat" data-t="bool" ${a.darurat ? "checked" : ""}> Dana darurat</label>${delBtn("akun", i)}</div></div>`).join("")}
@@ -864,6 +891,11 @@ function route() {
   render(); window.scrollTo(0, 0);
 }
 window.addEventListener("hashchange", route);
+$("#btnTema").addEventListener("click", () => {
+  const next = tema === "auto" ? (temaGelap() ? "light" : "dark") : tema === "dark" ? "light" : tema === "light" ? "auto" : "auto";
+  setTema(next); toast("Mode " + TEMA[next]);
+  if (S.route === "atur" && !S.dirty) render();
+});
 $("#plus").addEventListener("click", () => { if (S.cfg) openTx(null); else toast("Mulai buku keuangan dulu."); });
 
 $("#view").addEventListener("input", e => {
@@ -887,6 +919,7 @@ $("#view").addEventListener("click", e => {
   if (act === "prev" || act === "next") { S.bulan = addMonth(S.bulan, act === "prev" ? -1 : 1); render(); }
   else if (act === "go") location.hash = "#" + b.dataset.to;
   else if (act === "hide") { S.hide = !S.hide; try { localStorage.setItem("ckd-sembunyi", S.hide ? "1" : "0"); } catch (er) { /* ignore */ } render(); }
+  else if (act === "tema") { setTema(b.dataset.t); b.parentElement.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b)); toast("Mode " + TEMA[tema]); }
   else if (act === "add-tx") openTx(null);
   else if (act === "transfer") openTx(null, { tipe: "transfer" });
   else if (act === "edit-tx") { const t = S.tx.find(x => x.id === b.dataset.id); if (t) openTx(t); }
