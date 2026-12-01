@@ -1,5 +1,6 @@
 <title>Catatan Keuangan Daffa</title>
 <meta name="claude:viewport-fit-sides" content="cover">
+<link rel="artifact-thumbnail" href="thumb.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Poppins:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap">
 <style>
@@ -44,6 +45,7 @@ svg.i{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 /* header */
 header.top{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;background:var(--bg)}
 header.top .wrap{display:flex;align-items:center;gap:12px;padding-block:14px 10px}
+.logo{width:46px;height:46px;flex:none;display:block}
 .avatar{width:44px;height:44px;border-radius:50%;background:var(--lime);color:var(--lime-ink);display:grid;place-items:center;font-family:var(--display);font-weight:700;font-size:18px;flex:none}
 .hello{flex:1;min-width:0;line-height:1.25}
 .hello small{display:block;color:var(--muted);font-size:13px}
@@ -235,7 +237,7 @@ textarea.input{min-height:110px;font-family:ui-monospace,Menlo,monospace;font-si
 </style>
 
 <header class="top"><div class="wrap">
-  <div class="avatar" aria-hidden="true">D</div>
+  <svg class="logo" viewBox="0 0 512 512" role="img" aria-label="Logo Catatan Keuangan Daffa"><defs> <radialGradient id="logoGlow" cx="80%" cy="16%" r="80%"> <stop offset="0" stop-color="#5ED21C" stop-opacity=".36"/> <stop offset="1" stop-color="#5ED21C" stop-opacity="0"/> </radialGradient> </defs> <rect width="512" height="512" rx="116" fill="#111411"/> <rect width="512" height="512" rx="116" fill="url(#logoGlow)"/> <circle cx="300" cy="352" r="58" fill="#5ED21C"/> <circle cx="300" cy="352" r="38" fill="none" stroke="#111411" stroke-width="9"/> <path d="M300 330 L318 352 L300 374 L282 352 Z" fill="#111411"/> <path d="M164 200 C148 260 140 330 156 384 C176 448 270 470 340 454 C412 438 440 380 428 326 C420 292 404 270 384 258" fill="none" stroke="#5ED21C" stroke-width="38" stroke-linecap="round"/> <path d="M396 262 L360 222 L410 236 Z" fill="#5ED21C"/> <path d="M142 360 l-34 -6 l26 -22 z M140 300 l-34 -10 l30 -18 z M150 244 l-30 -16 l34 -10 z" fill="#5ED21C"/> <path d="M150 210 C150 172 176 142 214 134 L188 80 L240 124 L246 70 L276 126 C298 128 314 134 330 144 L398 160 C422 166 430 188 414 202 L372 212 L404 232 C412 238 406 250 396 248 L322 242 C300 260 268 268 236 264 C196 258 162 242 150 210 Z" fill="#5ED21C"/> <path d="M258 166 L298 172 L266 190 Z" fill="#111411"/> <circle cx="394" cy="180" r="6" fill="#111411"/> <path d="M404 230 C442 246 452 282 428 300" fill="none" stroke="#5ED21C" stroke-width="10" stroke-linecap="round"/></svg>
   <div class="hello" id="hello"><small>Catatan Keuangan</small><b>Daffa</b></div>
   <button class="iconbtn" id="btnTema" aria-label="Ganti mode tampilan"><svg class="i"><use href="#i-moon"/></svg></button>
   <a class="iconbtn" href="#atur" id="btnAtur" aria-label="Atur data"><svg class="i"><use href="#i-gear"/></svg></a>
