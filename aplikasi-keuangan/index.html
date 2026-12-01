@@ -686,6 +686,7 @@ function vAset() {
   return `<div class="stack">
   <section class="hero"><div class="lbl">Kekayaan bersih <button data-act="hide" aria-label="${S.hide ? "Tampilkan" : "Sembunyikan"} saldo">${ic(S.hide ? "eyeoff" : "eye")}</button></div><div class="big amt">${hid(rp(k.bersih))}</div>
     <div class="hero-row"><div><div class="k">Total aset</div><div class="v amt">${hid(rpJt(k.likuid + k.invest + k.emas))}</div></div><div><div class="k">Sisa utang cicilan</div><div class="v amt">${hid(rpJt(k.utang))}</div></div></div></section>
+  <button class="btn block" data-act="add" data-list="akun">${ic("plus")}Tambah rekening</button>
   ${groups.map(g => `<section class="card"><div class="card-h"><h2>${JENIS[g.j]}</h2><span class="amt" style="font-weight:600">${hid(rp(sum(g.list, a => saldo(a))))}</span></div>${g.list.map(a => `<div class="row tap" data-act="nilai" data-id="${esc(a.id)}"><span class="ib ${a.darurat ? "dark" : ""}">${ic(a.darurat ? "shield" : JENIS_IC[a.jenis] || "tag")}</span><div class="main"><div class="t">${esc(a.nama)}</div><div class="s">${a.darurat ? "Dana darurat · " : ""}${!LIKUID.includes(a.jenis) && a.diperbarui ? "nilai per " + new Date(a.diperbarui).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" }) : "ketuk untuk ubah saldo"}</div></div><div class="r amt">${hid(rp(saldo(a)))}</div></div>`).join("")}</section>`).join("")}
   <section class="card"><div class="card-h"><h2>Emas</h2><button class="link" data-act="emas">Ubah harga ${ic("right")}</button></div>
     <div class="row"><span class="ib" style="color:var(--gold)">${ic("coin")}</span><div class="main"><div class="t">${nf.format(emasGram())} gram</div><div class="s">${nf.format(e.gram)} g milik · ${nf.format(e.gramCicilan)} g masih dicicil</div></div><div class="r amt" style="color:var(--gold)">${e.harga ? hid(rp(k.emas)) : "–"}<small>${e.harga ? "buyback " + rp(e.harga) + "/g" : "harga belum diisi"}</small></div></div>
@@ -849,6 +850,62 @@ function receipt(t) {
     $("#rcLagi", box).addEventListener("click", () => openTx(null, { tipe: t.tipe, akun: t.akun, tanggal: t.tanggal }));
   }, true);
 }
+/* add-item pop-ups: the new item is saved straight away (or into unsaved edits on the Atur page) */
+const POPUP = {
+  akun: { judul: "Tambah rekening", ok: "Rekening ditambahkan" },
+  "anggaran.pemasukan": { judul: "Tambah pemasukan bulanan", ok: "Pemasukan ditambahkan" },
+  "anggaran.pengeluaran": { judul: "Tambah pos pengeluaran", ok: "Pos pengeluaran ditambahkan" },
+  tujuan: { judul: "Tambah target tabungan", ok: "Target ditambahkan" }
+};
+function openTambah(list) {
+  const conf = POPUP[list]; if (!conf || !S.cfg) return;
+  const base = S.dirty && S.draft ? S.draft : S.cfg;
+  const opt = (o, v) => Object.entries(o).map(([k, l]) => `<option value="${esc(k)}" ${k === v ? "selected" : ""}>${esc(l)}</option>`).join("");
+  let body = "";
+  if (list === "akun") body = `${lbl("Nama rekening", `<input class="input" id="tbNama" placeholder="contoh: ShopeePay, Mandiri, Jago" maxlength="60">`)}
+    <div class="grid2">${lbl("Jenis", `<select class="input" id="tbJenis">${opt(JENIS, "bank")}</select>`)}${lbl("Saldo sekarang", `<input class="input" id="tbJumlah" inputmode="numeric" placeholder="Rp 0">`)}</div>
+    <label class="check" style="border:0;padding:0"><input type="checkbox" id="tbDarurat"><span>Rekening ini untuk dana darurat</span></label>`;
+  else if (list === "anggaran.pemasukan") body = `${lbl("Nama pemasukan", `<input class="input" id="tbNama" placeholder="contoh: Tunjangan lain" maxlength="60">`)}${lbl("Jumlah per bulan", `<input class="input" id="tbJumlah" inputmode="numeric" placeholder="Rp 0">`)}`;
+  else if (list === "anggaran.pengeluaran") body = `${lbl("Nama pos", `<input class="input" id="tbNama" placeholder="contoh: Uang kas, Listrik" maxlength="60">`)}
+    <div class="grid2">${lbl("Anggaran per bulan", `<input class="input" id="tbJumlah" inputmode="numeric" placeholder="Rp 0">`)}${lbl("Kelompok", `<select class="input" id="tbKel">${opt(KEL, "tetap")}</select>`)}</div>
+    <div id="tbCicWrap" hidden>${lbl("Cicilan selesai (bulan terakhir)", `<input class="input" id="tbBulan" type="month">`)}</div>`;
+  else body = `${lbl("Nama target", `<input class="input" id="tbNama" placeholder="contoh: Beli laptop, Umrah" maxlength="60">`)}
+    <div class="grid2">${lbl("Jenis", `<select class="input" id="tbJenis">${opt(TJ, "lainnya")}</select>`)}${lbl("Jumlah target", `<input class="input" id="tbJumlah" inputmode="numeric" placeholder="Rp 0">`)}</div>
+    <div class="grid2">${lbl("Target terkumpul", `<input class="input" id="tbBulan" type="month">`)}${lbl("Disimpan di", `<select class="input" id="tbAkun"><option value="__baru">Buat kantong tabungan baru</option>${base.akun.map(a => `<option value="${esc(a.id)}">${esc(a.nama)}</option>`).join("")}</select>`)}</div>`;
+  openSheet(`<h3>${conf.judul}</h3><form class="form" id="tbForm" novalidate>${body}<p class="note down" id="tbErr" hidden></p>
+    <div class="actions"><span class="sp"></span><button type="button" class="btn" id="tbBatal">Batal</button><button class="btn primary">Tambah</button></div></form>`, box => {
+    moneyField($("#tbJumlah", box));
+    $("#tbBatal", box).addEventListener("click", closeSheet);
+    const kel = $("#tbKel", box); if (kel) kel.addEventListener("change", () => { $("#tbCicWrap", box).hidden = kel.value !== "cicilan"; });
+    $("#tbForm", box).addEventListener("submit", e => {
+      e.preventDefault();
+      const nama = $("#tbNama", box).value.trim(), jumlah = parseRp($("#tbJumlah", box).value), err = $("#tbErr", box);
+      const fail = m => { err.textContent = m; err.hidden = false; };
+      if (!nama) return fail("Isi nama dulu.");
+      const target = S.dirty && S.draft ? S.draft : clone(S.cfg);
+      const now = Date.now();
+      if (list === "akun") {
+        if (target.akun.some(a => a.nama.trim().toLowerCase() === nama.toLowerCase())) return fail("Rekening dengan nama ini sudah ada.");
+        const a = { id: uid(), nama, jenis: $("#tbJenis", box).value, saldo: jumlah, diperbarui: now, darurat: $("#tbDarurat", box).checked };
+        if (target === S.draft) Object.assign(a, { _kini: jumlah, saldoKini: jumlah, _baru: true });
+        target.akun.push(a);
+      } else if (list === "anggaran.pemasukan") target.anggaran.pemasukan.push({ id: uid(), nama, jumlah });
+      else if (list === "anggaran.pengeluaran") {
+        const p = { id: uid(), nama, jumlah, kelompok: kel.value }; const bt = $("#tbBulan", box).value;
+        if (kel.value === "cicilan") { if (!bt) return fail("Isi bulan terakhir cicilan."); p.bulanTerakhir = bt; }
+        target.anggaran.pengeluaran.push(p);
+      } else {
+        if (!jumlah) return fail("Isi jumlah target.");
+        let akun = $("#tbAkun", box).value;
+        if (akun === "__baru") { akun = uid(); const a = { id: akun, nama: "Tabungan " + nama, jenis: "tabungan", saldo: 0, diperbarui: now, darurat: false }; if (target === S.draft) Object.assign(a, { _kini: 0, saldoKini: 0, _baru: true }); target.akun.push(a); }
+        target.tujuan.push({ id: uid(), nama, jenis: $("#tbJenis", box).value, target: jumlah, bulanTarget: $("#tbBulan", box).value, akun, catatan: "", selesai: false, rincian: [] });
+      }
+      closeSheet();
+      if (target === S.draft) { redrawAtur(); toast(conf.ok + ". Ketuk Simpan untuk menyimpan semua perubahan."); }
+      else { saveCfg(target); toast(conf.ok); }
+    });
+  });
+}
 function openNilai(id) {
   const a = akunById(id); if (!a) return;
   openSheet(`<h3>${esc(a.nama)}</h3><form class="form" id="nf" novalidate>${lbl(LIKUID.includes(a.jenis) ? "Saldo sekarang" : "Nilai pasar sekarang", `<input class="input big" id="nv" inputmode="numeric" value="${nf.format(saldo(a))}">`)}
@@ -932,6 +989,7 @@ $("#view").addEventListener("click", e => {
   else if (act === "selesai" || act === "aktifkan") { const c = clone(S.cfg); const g = c.tujuan.find(x => x.id === b.dataset.id); if (g) { g.selesai = act === "selesai"; saveCfg(c); toast(act === "selesai" ? "Ditandai sudah terpakai" : "Target aktif lagi"); } }
   else if (act === "langkah") { const c = clone(S.cfg); const l = c.darurat.langkah[Number(b.dataset.i)]; if (l) { l.selesai = b.checked; saveCfg(c); } }
   else if (act === "mulai") { saveCfg(cfgKosong()); location.hash = "#atur"; }
+  else if (act === "add" && POPUP[b.dataset.list]) openTambah(b.dataset.list);
   else if (act === "add") { const key = b.dataset.list.split(".").pop(); getP(S.draft, b.dataset.list).push(NEW[key]()); S.dirty = true; redrawAtur(); }
   else if (act === "del") { getP(S.draft, b.dataset.list).splice(Number(b.dataset.i), 1); S.dirty = true; redrawAtur(); }
   else if (act === "cancel") { S.dirty = false; S.draft = null; redrawAtur(); }
