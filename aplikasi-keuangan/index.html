@@ -237,7 +237,7 @@ textarea.input{min-height:110px;font-family:ui-monospace,Menlo,monospace;font-si
 </style>
 
 <header class="top"><div class="wrap">
-  <img class="logo" src="logo-192.png" alt="Logo Catatan Keuangan Daffa" width="46" height="46">
+  <img class="logo" src="logo-192.png" alt="Logo Catatan Keuangan" width="46" height="46">
   <div class="hello" id="hello"><small>Catatan Keuangan</small><b>Daffa</b></div>
   <button class="iconbtn" id="btnTema" aria-label="Ganti mode tampilan"><svg class="i"><use href="#i-moon"/></svg></button>
   <a class="iconbtn" href="#atur" id="btnAtur" aria-label="Atur data"><svg class="i"><use href="#i-gear"/></svg></a>
@@ -333,6 +333,11 @@ function posIcon(nama, tipe) {
 /* ---------- state ---------- */
 const S = { mode: "loading", db: null, cfg: null, tx: [], route: "beranda", bulan: curMonth(), draft: null, dirty: false, loadFail: false, hide: false };
 const LS_KEY = "kantong-keuangan-v1";
+// APP.pribadi: every signed-in person keeps their own private book under data/users/<id>/
+const APP = { nama: "Daffa", pribadi: false };
+const namaPemilik = () => ((S.cfg && S.cfg.profil && S.cfg.profil.nama) || APP.nama || "").trim();
+const cfgDoc = () => S.db.doc(S.base ? S.base + "/config" : "fin/config");
+const txCol = () => S.base ? cfgDoc().collection("tx") : S.db.collection("tx");
 try { S.hide = localStorage.getItem("ckd-sembunyi") === "1"; } catch (e) { /* ignore */ }
 
 /* ---------- theme: auto (follows device / Claude) · light · dark ---------- */
@@ -364,11 +369,12 @@ function normal(c) {
   c.emas = Object.assign({ gram: 0, gramCicilan: 0, harga: 0, hargaTanggal: "", cicilan: "" }, c.emas || {});
   c.darurat = Object.assign({ target: 0, setoran: 0, bulanTarget: "", catatan: "", langkah: [] }, c.darurat || {});
   if (!Array.isArray(c.darurat.langkah)) c.darurat.langkah = [];
+  c.profil = Object.assign({ nama: "" }, c.profil || {});
   c.tujuan = Array.isArray(c.tujuan) ? c.tujuan : [];
   c.tujuan.forEach(g => { if (!Array.isArray(g.rincian)) g.rincian = []; if (!g.jenis) g.jenis = "lainnya"; });
   return c;
 }
-function cfgKosong() { return normal({ akun: [{ id: uid(), nama: "Tunai", jenis: "tunai", saldo: 0, diperbarui: Date.now(), darurat: false }] }); }
+function cfgKosong(nama) { return normal({ profil: { nama: nama || "" }, akun: [{ id: uid(), nama: "Tunai", jenis: "tunai", saldo: 0, diperbarui: Date.now(), darurat: false }] }); }
 
 /* ---------- calculations ---------- */
 function saldo(a) {
@@ -473,7 +479,7 @@ function writeErr(e) {
 }
 function saveCfg(c) {
   S.cfg = normal(c);
-  if (S.mode === "db") { const snap = clone(S.cfg); cfgChain = cfgChain.then(() => S.db.doc("fin/config").set(snap)).catch(writeErr); }
+  if (S.mode === "db") { const snap = clone(S.cfg); cfgChain = cfgChain.then(() => cfgDoc().set(snap)).catch(writeErr); }
   else localSave();
   render();
 }
@@ -481,12 +487,12 @@ async function saveTx(t) {
   const i = S.tx.findIndex(x => x.id === t.id);
   if (i >= 0) S.tx[i] = t; else S.tx.push(t);
   render();
-  if (S.mode === "db") { try { await S.db.collection("tx").doc(t.id).set(t); } catch (e) { writeErr(e); } }
+  if (S.mode === "db") { try { await txCol().doc(t.id).set(t); } catch (e) { writeErr(e); } }
   else localSave();
 }
 async function delTx(id) {
   S.tx = S.tx.filter(x => x.id !== id); render();
-  if (S.mode === "db") { try { await S.db.collection("tx").doc(id).delete(); } catch (e) { writeErr(e); } }
+  if (S.mode === "db") { try { await txCol().doc(id).delete(); } catch (e) { writeErr(e); } }
   else localSave();
 }
 async function init() {
@@ -494,14 +500,20 @@ async function init() {
   if (window.claude && typeof window.claude.use === "function") { try { db = await window.claude.use("db"); } catch (e) { db = null; } }
   if (!db) { S.mode = "local"; localLoad(); render(); return; }
   S.mode = "db"; S.db = db;
+  if (APP.pribadi) {
+    let id = null;
+    try { const user = await window.claude.use("user"); id = user ? await user.id() : null; } catch (e) { id = null; }
+    if (!id) { S.noUser = true; render(); return; }
+    S.base = "data/users/" + id;
+  }
   let cfgOk = false, txOk = false;
   const timer = setTimeout(() => { if (!cfgOk || !txOk) { S.loadFail = true; render(); } }, 10000);
   const done = () => { if (cfgOk && txOk) { clearTimeout(timer); S.loadFail = false; } };
-  db.doc("fin/config").onSnapshot(snap => {
+  cfgDoc().onSnapshot(snap => {
     if (!snap.metadata.fromCache) cfgOk = true;
     S.cfg = snap.exists ? normal(snap.data()) : null; done(); render();
   }, () => { cfgOk = true; done(); S.loadFail = true; render(); });
-  db.collection("tx").onSnapshot(snap => {
+  txCol().onSnapshot(snap => {
     if (!snap.metadata.fromCache) txOk = true;
     S.tx = snap.docs.map(d => Object.assign({}, d.data(), { id: d.id })); done(); render();
   }, () => { txOk = true; done(); S.loadFail = true; render(); });
@@ -731,6 +743,7 @@ function vAtur() {
   const cicOpts = { "": "Tidak terhubung" }; D.anggaran.pengeluaran.filter(p => p.kelompok === "cicilan").forEach(p => cicOpts[p.id] = p.nama);
   const akunOpts = { "": "Belum dipilih" }; D.akun.forEach(a => akunOpts[a.id] = a.nama || "Tanpa nama");
   return `<div class="stack">
+  <section class="card"><div class="card-h"><h2>Profil</h2></div>${lbl("Nama", inp("profil.nama"))}</section>
   <section class="card"><div class="card-h"><h2>Tampilan</h2></div>
     <div class="segbtn" role="group" aria-label="Mode tampilan">${Object.entries(TEMA).map(([k, l]) => `<button type="button" data-act="tema" data-t="${k}" class="${tema === k ? "on" : ""}">${ic(k === "auto" ? "auto" : k === "dark" ? "moon" : "sun")} ${l}</button>`).join("")}</div>
     <p class="note">Otomatis mengikuti pengaturan HP atau Claude. Pilihan ini tersimpan di perangkat ini.</p></section>
@@ -794,7 +807,10 @@ const NEW = {
 
 function vKosong() {
   if (S.mode === "db" && S.loadFail) return `<div class="card empty"><b>Data belum bisa dimuat</b>Periksa koneksi internet. Halaman terisi sendiri begitu data tersedia.</div>`;
-  return `<div class="card empty"><b>Belum ada data keuangan</b>Mulai dengan buku kosong lalu isi rekening dan anggaran, atau pulihkan dari cadangan.<div class="actions" style="justify-content:center;margin-top:14px"><button class="btn primary" data-act="mulai">Mulai buku kosong</button></div>
+  if (S.noUser) return `<div class="card empty"><b>Masuk ke akun Claude dulu</b>Catatan keuanganmu disimpan di akunmu sendiri dan hanya bisa dilihat olehmu. Masuk lalu buka halaman ini lagi.</div>`;
+  return `<div class="card empty"><b>Selamat datang di Catatan Keuangan</b>Mulai dengan buku kosong, lalu isi rekening, pemasukan, dan anggaranmu. ${APP.pribadi ? "Catatan ini hanya bisa dilihat olehmu." : ""}
+  <label class="field" style="text-align:left;margin-top:16px"><span>Nama kamu</span><input class="input" id="namaBaru" maxlength="40" placeholder="contoh: Sari" value="${esc(APP.nama)}"></label>
+  <div class="actions" style="justify-content:center;margin-top:14px"><button class="btn primary" data-act="mulai">Mulai buku kosong</button></div>
   <label class="field" style="text-align:left;margin-top:16px"><span>Pulihkan dari cadangan</span><textarea class="input" id="importBox" placeholder="Tempel teks cadangan di sini"></textarea></label><div class="actions"><button class="btn" data-act="import">Pulihkan</button></div></div>`;
 }
 
@@ -992,7 +1008,9 @@ const ALIAS = { ringkasan: "beranda", transaksi: "riwayat", darurat: "rencana" }
 function greet() { const h = new Date().getHours(); return h < 11 ? "Selamat pagi," : h < 15 ? "Selamat siang," : h < 18 ? "Selamat sore," : "Selamat malam,"; }
 function render() {
   $("#status").innerHTML = statusHTML();
-  $("#hello").innerHTML = S.route === "beranda" ? `<small>${greet()}</small><b>Daffa</b>` : `<small>Catatan Keuangan Daffa</small><b>${TITLES[S.route]}</b>`;
+  const nm = namaPemilik(), judul = "Catatan Keuangan" + (nm ? " " + nm : "");
+  document.title = judul;
+  $("#hello").innerHTML = S.route === "beranda" ? `<small>${nm ? greet() : "Selamat datang di"}</small><b>${esc(nm || "Catatan Keuangan")}</b>` : `<small>${esc(judul)}</small><b>${TITLES[S.route]}</b>`;
   document.querySelectorAll("nav.tabs a").forEach(a => a.classList.toggle("on", a.dataset.r === S.route));
   $("#btnAtur").classList.toggle("on", S.route === "atur");
   const v = $("#view");
@@ -1049,7 +1067,7 @@ $("#view").addEventListener("click", e => {
   else if (act === "tambahan") openTambahan();
   else if (act === "selesai" || act === "aktifkan") { const c = clone(S.cfg); const g = c.tujuan.find(x => x.id === b.dataset.id); if (g) { g.selesai = act === "selesai"; saveCfg(c); toast(act === "selesai" ? "Ditandai sudah terpakai" : "Target aktif lagi"); } }
   else if (act === "langkah") { const c = clone(S.cfg); const l = c.darurat.langkah[Number(b.dataset.i)]; if (l) { l.selesai = b.checked; saveCfg(c); } }
-  else if (act === "mulai") { saveCfg(cfgKosong()); location.hash = "#atur"; }
+  else if (act === "mulai") { const nb = $("#namaBaru"); saveCfg(cfgKosong(nb ? nb.value.trim() : "")); location.hash = "#atur"; toast("Buku dibuat. Isi rekening dan anggaranmu di sini."); }
   else if (act === "add" && POPUP[b.dataset.list]) openTambah(b.dataset.list);
   else if (act === "add") { const key = b.dataset.list.split(".").pop(); getP(S.draft, b.dataset.list).push(NEW[key]()); S.dirty = true; redrawAtur(); }
   else if (act === "del") { getP(S.draft, b.dataset.list).splice(Number(b.dataset.i), 1); S.dirty = true; redrawAtur(); }
@@ -1065,7 +1083,7 @@ async function doImport(btn) {
   if (S.cfg && !btn.classList.contains("armed")) { btn.classList.add("armed"); btn.textContent = "Ketuk lagi: semua data sekarang akan diganti"; return; }
   const tx = Array.isArray(data.tx) ? data.tx.filter(t => t && t.id) : [];
   if (S.mode === "db") {
-    try { const keep = new Set(tx.map(t => t.id)); for (const t of S.tx) if (!keep.has(t.id)) await S.db.collection("tx").doc(t.id).delete(); for (const t of tx) await S.db.collection("tx").doc(t.id).set(t); }
+    try { const keep = new Set(tx.map(t => t.id)); for (const t of S.tx) if (!keep.has(t.id)) await txCol().doc(t.id).delete(); for (const t of tx) await txCol().doc(t.id).set(t); }
     catch (e) { writeErr(e); return; }
   }
   S.tx = tx; S.dirty = false; S.draft = null; saveCfg(data.cfg); toast("Data dipulihkan"); location.hash = "#beranda";
