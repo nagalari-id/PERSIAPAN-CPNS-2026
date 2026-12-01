@@ -1,4 +1,4 @@
-<title>Catatan Keuangan Yasmine</title>
+<title>Catatan Keuangan</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Poppins:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap">
@@ -237,7 +237,7 @@ textarea.input{min-height:110px;font-family:ui-monospace,Menlo,monospace;font-si
 
 <header class="top"><div class="wrap">
   <img class="logo" src="logo-192.png" alt="Logo Catatan Keuangan" width="46" height="46">
-  <div class="hello" id="hello"><small>Catatan Keuangan</small><b>Yasmine</b></div>
+  <div class="hello" id="hello"><small>Selamat datang di</small><b>Catatan Keuangan</b></div>
   <button class="iconbtn" id="btnTema" aria-label="Ganti mode tampilan"><svg class="i"><use href="#i-moon"/></svg></button>
   <a class="iconbtn" href="#atur" id="btnAtur" aria-label="Atur data"><svg class="i"><use href="#i-gear"/></svg></a>
 </div><div class="wrap"><div class="sync" id="status"><span class="dot"></span>Memuat…</div></div></header>
@@ -333,7 +333,7 @@ function posIcon(nama, tipe) {
 const S = { mode: "loading", db: null, cfg: null, tx: [], route: "beranda", bulan: curMonth(), draft: null, dirty: false, loadFail: false, hide: false };
 const LS_KEY = "kantong-keuangan-v1";
 // APP.pribadi: every signed-in person keeps their own private book under data/users/<id>/
-const APP = { nama: "Yasmine", pribadi: true };
+const APP = { nama: "", pribadi: true };
 const namaPemilik = () => ((S.cfg && S.cfg.profil && S.cfg.profil.nama) || APP.nama || "").trim();
 const cfgDoc = () => S.db.doc(S.base ? S.base + "/config" : "fin/config");
 const txCol = () => S.base ? cfgDoc().collection("tx") : S.db.collection("tx");
