@@ -408,9 +408,11 @@ function potAkunIds() { return new Set([...ddAkun().map(a => a.id), ...S.cfg.tuj
 function setorKe(ids, m) { return sum(txBulan(m), t => (t.tipe === "transfer" && !t.pos && ids.has(t.keAkun) && !ids.has(t.akun)) || (t.tipe === "masuk" && ids.has(t.akun)) ? t.jumlah : 0); }
 function pots() {
   const d = S.cfg.darurat, list = [];
+  const goal = g => ({ key: g.id, nama: g.nama, jenis: g.jenis, target: targetTujuan(g), saved: saldo(akunById(g.akun)), cap: Infinity, deadline: g.bulanTarget || "", ids: g.akun ? [g.akun] : [], g, dulu: !!g.dulu });
+  const goals = S.cfg.tujuan.filter(g => !g.selesai).slice().sort((a, b) => (a.bulanTarget || "9999").localeCompare(b.bulanTarget || "9999"));
+  goals.filter(g => g.dulu).forEach(g => list.push(goal(g)));
   if (d.target) list.push({ key: "dd", nama: "Dana darurat", jenis: "darurat", target: Number(d.target), saved: ddSaldo(), cap: d.setoran > 0 ? Number(d.setoran) : Infinity, deadline: d.bulanTarget || "", ids: ddAkun().map(a => a.id) });
-  S.cfg.tujuan.filter(g => !g.selesai).slice().sort((a, b) => (a.bulanTarget || "9999").localeCompare(b.bulanTarget || "9999"))
-    .forEach(g => list.push({ key: g.id, nama: g.nama, jenis: g.jenis, target: targetTujuan(g), saved: saldo(akunById(g.akun)), cap: Infinity, deadline: g.bulanTarget || "", ids: g.akun ? [g.akun] : [], g }));
+  goals.filter(g => !g.dulu).forEach(g => list.push(goal(g)));
   return list;
 }
 function rencana() {
@@ -666,7 +668,7 @@ function vRencana() {
     <div class="bar" style="background:var(--hero-line)"><i style="width:${totT ? Math.min(100, totS / totT * 100) : 0}%"></i></div>
     <div class="hero-row" style="margin-top:14px"><div><div class="k">Terkumpul</div><div class="v amt">${rpJt(totS)}</div></div><div><div class="k">Semua tercapai</div><div class="v">${R.P.length && R.P.every(p => p.done) ? esc(mLabel(R.P.map(p => p.done === "sudah" ? cur : p.done).sort().pop(), true)) : "–"}</div></div></div>
   </section>
-  <div class="callout" style="background:var(--lime-soft)">${ic("check")}<span>Urutan prioritas: dana darurat dulu, lalu target dengan tanggal terdekat. Sisa uang tiap bulan mengisi target satu per satu.</span></div>
+  <div class="callout" style="background:var(--lime-soft)">${ic("check")}<span>Urutan pengisian: ${R.P.map(p => esc(p.nama)).join(" → ")}. Sisa uang tiap bulan mengisi target satu per satu sesuai urutan ini.</span></div>
   ${R.P.map(p => goalCard(p, R)).join("")}
   ${d.langkah.length ? `<section class="card"><div class="card-h"><h2>Langkah dana darurat</h2></div>${d.langkah.map((l, i) => `<label class="check ${l.selesai ? "done" : ""}"><input type="checkbox" data-act="langkah" data-i="${i}" ${l.selesai ? "checked" : ""}><span>${esc(l.teks)}</span></label>`).join("")}</section>` : ""}
   ${used.length ? `<section class="card"><div class="card-h"><h2>Jadwal setoran per bulan</h2></div>
@@ -734,7 +736,7 @@ function vAtur() {
       ${lbl("Catatan", inp(`tujuan.${i}.catatan`))}
       <div class="sub-ed"><div class="card-h" style="margin:8px 0 0"><h2 style="font-size:13.5px">Rincian biaya ${g.rincian.length ? "· total " + rp(sum(g.rincian, "jumlah")) : "(opsional)"}</h2>${addBtn(`tujuan.${i}.rincian`, "Pos")}</div>
         ${g.rincian.map((r, j) => `<div class="ed"><div class="c3">${lbl("Pos", inp(`tujuan.${i}.rincian.${j}.nama`))}${lbl("Biaya", inp(`tujuan.${i}.rincian.${j}.jumlah`, "rp"))}${delBtn(`tujuan.${i}.rincian`, j)}</div></div>`).join("")}</div>
-      <div class="actions"><label class="inl" style="display:flex;gap:6px;align-items:center;font-size:13px;font-weight:600"><input type="checkbox" data-b="tujuan.${i}.selesai" data-t="bool" ${g.selesai ? "checked" : ""}> Sudah terpakai</label><span class="sp"></span>${delBtn("tujuan", i)}</div></div>`).join("") || '<p class="note">Belum ada target.</p>'}
+      <label class="inl" style="display:flex;gap:6px;align-items:center;font-size:13px;font-weight:600"><input type="checkbox" data-b="tujuan.${i}.dulu" data-t="bool" ${g.dulu ? "checked" : ""}> Isi sebelum dana darurat</label><div class="actions"><label class="inl" style="display:flex;gap:6px;align-items:center;font-size:13px;font-weight:600"><input type="checkbox" data-b="tujuan.${i}.selesai" data-t="bool" ${g.selesai ? "checked" : ""}> Sudah terpakai</label><span class="sp"></span>${delBtn("tujuan", i)}</div></div>`).join("") || '<p class="note">Belum ada target.</p>'}
     <p class="note">Kalau rincian diisi, targetnya otomatis sama dengan total rincian.</p></section>
   <section class="card"><div class="card-h"><h2>Dana darurat</h2>${addBtn("darurat.langkah", "Langkah")}</div><div class="form">
     <div class="grid2">${lbl("Target", inp("darurat.target", "rp"))}${lbl("Target tercapai", inp("darurat.bulanTarget", "month"))}</div>
@@ -875,7 +877,8 @@ function openTambah(list) {
     <div id="tbCicWrap" hidden>${lbl("Cicilan selesai (bulan terakhir)", `<input class="input" id="tbBulan" type="month">`)}</div>`;
   else body = `${lbl("Nama target", `<input class="input" id="tbNama" placeholder="contoh: Beli laptop, Umrah" maxlength="60">`)}
     <div class="grid2">${lbl("Jenis", `<select class="input" id="tbJenis">${opt(TJ, "lainnya")}</select>`)}${lbl("Jumlah target", `<input class="input" id="tbJumlah" inputmode="numeric" placeholder="Rp 0">`)}</div>
-    <div class="grid2">${lbl("Target terkumpul", `<input class="input" id="tbBulan" type="month">`)}${lbl("Disimpan di", `<select class="input" id="tbAkun"><option value="__baru">Buat kantong tabungan baru</option>${base.akun.map(a => `<option value="${esc(a.id)}">${esc(a.nama)}</option>`).join("")}</select>`)}</div>`;
+    <div class="grid2">${lbl("Target terkumpul", `<input class="input" id="tbBulan" type="month">`)}${lbl("Disimpan di", `<select class="input" id="tbAkun"><option value="__baru">Buat kantong tabungan baru</option>${base.akun.map(a => `<option value="${esc(a.id)}">${esc(a.nama)}</option>`).join("")}</select>`)}</div>
+    <label class="check" style="border:0;padding:0"><input type="checkbox" id="tbDulu"><span>Isi sebelum dana darurat</span></label>`;
   openSheet(`<h3>${conf.judul}</h3><form class="form" id="tbForm" novalidate>${body}<p class="note down" id="tbErr" hidden></p>
     <div class="actions"><span class="sp"></span><button type="button" class="btn" id="tbBatal">Batal</button><button class="btn primary">Tambah</button></div></form>`, box => {
     moneyField($("#tbJumlah", box));
@@ -902,7 +905,7 @@ function openTambah(list) {
         if (!jumlah) return fail("Isi jumlah target.");
         let akun = $("#tbAkun", box).value;
         if (akun === "__baru") { akun = uid(); const a = { id: akun, nama: "Tabungan " + nama, jenis: "tabungan", saldo: 0, diperbarui: now, darurat: false }; if (target === S.draft) Object.assign(a, { _kini: 0, saldoKini: 0, _baru: true }); target.akun.push(a); }
-        target.tujuan.push({ id: uid(), nama, jenis: $("#tbJenis", box).value, target: jumlah, bulanTarget: $("#tbBulan", box).value, akun, catatan: "", selesai: false, rincian: [] });
+        target.tujuan.push({ id: uid(), nama, jenis: $("#tbJenis", box).value, target: jumlah, bulanTarget: $("#tbBulan", box).value, akun, catatan: "", selesai: false, dulu: $("#tbDulu", box).checked, rincian: [] });
       }
       closeSheet();
       if (target === S.draft) { redrawAtur(); toast(conf.ok + ". Ketuk Simpan untuk menyimpan semua perubahan."); }
