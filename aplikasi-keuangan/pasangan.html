@@ -314,8 +314,8 @@ const sum = (arr, f) => arr.reduce((s, x) => s + (Number(typeof f === "function"
 const clone = o => JSON.parse(JSON.stringify(o));
 const ic = (name, cls = "i") => `<svg class="${cls}"><use href="#i-${name}"/></svg>`;
 
-const JENIS = { bank: "Bank", ewallet: "E-wallet", tunai: "Tunai", tabungan: "Kantong tabungan", reksadana: "Reksa dana", saham: "Saham", kripto: "Kripto", lainnya: "Aset lain" };
-const JENIS_IC = { bank: "bank", ewallet: "wallet", tunai: "cash", tabungan: "piggy", reksadana: "trend", saham: "trend", kripto: "coin", lainnya: "tag" };
+const JENIS = { bank: "Bank", ewallet: "E-wallet", tunai: "Tunai", tabungan: "Kantong tabungan", reksadana: "Reksa dana", saham: "Saham", kripto: "Kripto", lainnya: "Aset lain", titipan: "Uang titipan" };
+const JENIS_IC = { bank: "bank", ewallet: "wallet", tunai: "cash", tabungan: "piggy", reksadana: "trend", saham: "trend", kripto: "coin", lainnya: "tag", titipan: "wallet" };
 const LIKUID = ["bank", "ewallet", "tunai", "tabungan"];
 const KEL = { tetap: "Biaya tetap", variabel: "Biaya variabel", cicilan: "Cicilan", investasi: "Investasi" };
 const TJ = { liburan: "Liburan", nikah: "Menikah", lainnya: "Tujuan lain" };
@@ -393,9 +393,11 @@ const totalMasuk = () => sum(S.cfg.anggaran.pemasukan, "jumlah");
 const keluarAktif = m => S.cfg.anggaran.pengeluaran.filter(p => aktif(p, m));
 const sisaRencana = m => totalMasuk() - sum(keluarAktif(m), "jumlah");
 const txBulan = m => S.tx.filter(t => typeof t.tanggal === "string" && t.tanggal.slice(0, 7) === m);
-const realisasi = (pos, m, tipe = "keluar") => sum(txBulan(m).filter(t => (t.tipe === tipe || (tipe === "keluar" && t.tipe === "transfer")) && t.pos && t.pos === pos), "jumlah");
+const isTitipan = id => { const a = S.cfg && S.cfg.akun.find(x => x.id === id); return !!a && a.jenis === "titipan"; };
+const realisasi = (pos, m, tipe = "keluar") => sum(txBulan(m).filter(t => !isTitipan(t.akun) && (t.tipe === tipe || (tipe === "keluar" && t.tipe === "transfer")) && t.pos && t.pos === pos), "jumlah");
 // spending against the budget: real expenses plus transfers tagged to a budget item (e.g. the monthly mutual-fund top-up)
-const isKeluar = t => t.tipe === "keluar" || (t.tipe === "transfer" && !!t.pos);
+const isKeluar = t => !isTitipan(t.akun) && (t.tipe === "keluar" || (t.tipe === "transfer" && !!t.pos));
+const isMasuk = t => t.tipe === "masuk" && !isTitipan(t.akun);
 const cicilanList = () => S.cfg.anggaran.pengeluaran.filter(p => p.bulanTerakhir);
 function sisaCicilan(p) {
   const cur = curMonth();
@@ -426,7 +428,7 @@ function rencana() {
   const setorIni = setorKe(potAkunIds(), cur), rows = [];
   // this month: add extra income (THR, bonus, gifts) and subtract spending outside the plan
   const tbIni = txBulan(cur), aktifIni = keluarAktif(cur), incIds = new Set(S.cfg.anggaran.pemasukan.map(p => p.id));
-  const masukLain = sum(tbIni.filter(t => t.tipe === "masuk" && !incIds.has(t.pos)), "jumlah");
+  const masukLain = sum(tbIni.filter(t => isMasuk(t) && !incIds.has(t.pos)), "jumlah");
   const keluarLain = sum(tbIni.filter(t => isKeluar(t) && !aktifIni.some(p => p.id === t.pos)), "jumlah");
   const lebih = sum(aktifIni, p => Math.max(0, realisasi(p.id, cur) - p.jumlah));
   for (let i = 0; i < 72; i++) {
@@ -457,7 +459,7 @@ const emasGram = () => (Number(S.cfg.emas.gram) || 0) + (Number(S.cfg.emas.gramC
 const emasNilai = () => emasGram() * (Number(S.cfg.emas.harga) || 0);
 function kekayaan() {
   const likuid = sum(S.cfg.akun.filter(a => LIKUID.includes(a.jenis)), a => saldo(a));
-  const invest = sum(S.cfg.akun.filter(a => !LIKUID.includes(a.jenis)), a => saldo(a));
+  const invest = sum(S.cfg.akun.filter(a => !LIKUID.includes(a.jenis) && a.jenis !== "titipan"), a => saldo(a));
   const emas = emasNilai();
   const utang = sum(cicilanList(), p => sisaCicilan(p).utang);
   return { likuid, invest, emas, utang, bersih: likuid + invest + emas - utang };
@@ -577,7 +579,7 @@ function mountCharts(root) {
 /* ---------- views ---------- */
 function vBeranda() {
   const k = kekayaan(), cur = curMonth(), tb = txBulan(cur);
-  const masukNyata = sum(tb.filter(t => t.tipe === "masuk"), "jumlah"), keluarNyata = sum(tb.filter(isKeluar), "jumlah");
+  const masukNyata = sum(tb.filter(isMasuk), "jumlah"), keluarNyata = sum(tb.filter(isKeluar), "jumlah");
   const rencanaKeluar = sum(keluarAktif(cur), "jumlah"), sisa = sisaRencana(cur);
   const R = rencana();
   const pts = []; for (let i = 0; i < 12; i++) { const m = addMonth(cur, i); pts.push({ m, v: sisaRencana(m) }); }
@@ -624,7 +626,7 @@ function vBeranda() {
 
 function vRiwayat() {
   const tb = sortTx(txBulan(S.bulan));
-  const masuk = sum(tb.filter(t => t.tipe === "masuk"), "jumlah"), keluar = sum(tb.filter(t => t.tipe === "keluar"), "jumlah");
+  const masuk = sum(tb.filter(isMasuk), "jumlah"), keluar = sum(tb.filter(t => t.tipe === "keluar" && !isTitipan(t.akun)), "jumlah");
   let html = "", last = "";
   for (const t of tb) { if (t.tanggal !== last) { html += `<div class="datehead">${esc(dLabel(t.tanggal))}</div>`; last = t.tanggal; } html += txRow(t); }
   return `<div class="stack">${monthNav()}
@@ -711,7 +713,7 @@ function vAset() {
   <section class="hero"><div class="lbl">Kekayaan bersih <button data-act="hide" aria-label="${S.hide ? "Tampilkan" : "Sembunyikan"} saldo">${ic(S.hide ? "eyeoff" : "eye")}</button></div><div class="big amt">${hid(rp(k.bersih))}</div>
     <div class="hero-row"><div><div class="k">Total aset</div><div class="v amt">${hid(rpJt(k.likuid + k.invest + k.emas))}</div></div><div><div class="k">Sisa utang cicilan</div><div class="v amt">${hid(rpJt(k.utang))}</div></div></div></section>
   <button class="btn block" data-act="add" data-list="akun">${ic("plus")}Tambah rekening</button>
-  ${groups.map(g => `<section class="card"><div class="card-h"><h2>${JENIS[g.j]}</h2><span class="amt" style="font-weight:600">${hid(rp(sum(g.list, a => saldo(a))))}</span></div>${g.list.map(a => `<div class="row tap" data-act="nilai" data-id="${esc(a.id)}"><span class="ib ${a.darurat ? "dark" : ""}">${ic(a.darurat ? "shield" : JENIS_IC[a.jenis] || "tag")}</span><div class="main"><div class="t">${esc(a.nama)}</div><div class="s">${a.darurat ? "Dana darurat · " : ""}${!LIKUID.includes(a.jenis) && a.diperbarui ? "nilai per " + new Date(a.diperbarui).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" }) : "ketuk untuk ubah saldo"}</div></div><div class="r amt">${hid(rp(saldo(a)))}</div></div>`).join("")}</section>`).join("")}
+  ${groups.map(g => `<section class="card"><div class="card-h"><h2>${JENIS[g.j]}</h2>${g.j === "titipan" ? `</div><p class="note" style="margin:-8px 0 4px">Bukan uangmu. Tidak dihitung di saldo kas, kekayaan, maupun anggaran.</p><div class="card-h" style="margin:0">` : ""}<span class="amt" style="font-weight:600">${hid(rp(sum(g.list, a => saldo(a))))}</span></div>${g.list.map(a => `<div class="row tap" data-act="nilai" data-id="${esc(a.id)}"><span class="ib ${a.darurat ? "dark" : ""}">${ic(a.darurat ? "shield" : JENIS_IC[a.jenis] || "tag")}</span><div class="main"><div class="t">${esc(a.nama)}</div><div class="s">${a.darurat ? "Dana darurat · " : ""}${!LIKUID.includes(a.jenis) && a.diperbarui ? "nilai per " + new Date(a.diperbarui).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" }) : "ketuk untuk ubah saldo"}</div></div><div class="r amt">${hid(rp(saldo(a)))}</div></div>`).join("")}</section>`).join("")}
   <section class="card"><div class="card-h"><h2>Emas</h2><button class="link" data-act="emas">Ubah harga ${ic("right")}</button></div>
     <div class="row"><span class="ib" style="color:var(--gold)">${ic("coin")}</span><div class="main"><div class="t">${nf.format(emasGram())} gram</div><div class="s">${nf.format(e.gram)} g milik · ${nf.format(e.gramCicilan)} g masih dicicil</div></div><div class="r amt" style="color:var(--gold)">${e.harga ? hid(rp(k.emas)) : "–"}<small>${e.harga ? "buyback " + rp(e.harga) + "/g" : "harga belum diisi"}</small></div></div>
   </section>
@@ -842,10 +844,12 @@ function openTx(existing, preset) {
       ${t.tipe === "transfer" ? lbl("Ke", `<select class="input" id="txKe"><option value="">Pilih rekening</option>${akunOpts(t.keAkun)}</select>`) + lbl("Hitung sebagai pos anggaran", `<select class="input" id="txPosT"><option value="">Tidak (tabungan / pindah saldo biasa)</option>${S.cfg.anggaran.pengeluaran.filter(p => aktif(p, m) || p.id === t.pos).map(p => `<option value="${esc(p.id)}" ${p.id === t.pos ? "selected" : ""}>${esc(p.nama)}</option>`).join("")}</select>`) :
         lbl(t.tipe === "masuk" ? "Sumber" : "Pos anggaran", `<select class="input" id="txPos">${list.map(p => `<option value="${esc(p.id)}" ${p.id === t.pos ? "selected" : ""}>${esc(p.nama)}</option>`).join("")}<option value="" ${!t.pos ? "selected" : ""}>${t.tipe === "masuk" ? "Pemasukan lain (THR, gaji ke-13, dll.)" : "Lainnya (di luar anggaran)"}</option></select>`)}
       ${lbl("Catatan (opsional)", `<input class="input" id="txCatatan" value="${esc(t.catatan || "")}" maxlength="140">`)}
+      ${isTitipan(t.akun) || isTitipan(t.keAkun) ? `<p class="note" style="margin:0">Transaksi uang titipan tidak dihitung ke anggaran dan rencanamu.</p>` : ""}
       <p class="note down" id="txErr" hidden></p>
       <div class="actions">${existing ? `<button type="button" class="btn danger" id="txDel">Hapus</button>` : ""}<span class="sp"></span><button type="button" class="btn" id="txBatal">Batal</button><button type="submit" class="btn primary">Simpan</button></div></form>`;
     const grab = () => { t.jumlah = parseRp($("#txJumlah", box).value); t.tanggal = $("#txTanggal", box).value; t.akun = $("#txAkun", box).value; t.catatan = $("#txCatatan", box).value.trim(); if ($("#txKe", box)) t.keAkun = $("#txKe", box).value; if ($("#txPosT", box)) t.pos = $("#txPosT", box).value; if ($("#txPos", box)) t.pos = $("#txPos", box).value; };
     moneyField($("#txJumlah", box));
+    $("#txAkun", box).addEventListener("change", () => { const was = isTitipan(t.akun); grab(); if (was !== isTitipan(t.akun)) draw(box); });
     const ke = $("#txKe", box), pt = $("#txPosT", box);
     if (ke && pt) ke.addEventListener("change", () => { const a = akunById(ke.value); const inv = S.cfg.anggaran.pengeluaran.find(p => p.kelompok === "investasi" && aktif(p, m)); if (a && !LIKUID.includes(a.jenis) && inv && !pt.value) pt.value = inv.id; });
     box.querySelectorAll("[data-tp]").forEach(b => b.addEventListener("click", () => { grab(); if (t.tipe !== b.dataset.tp) { t.tipe = b.dataset.tp; t.pos = ""; } draw(box); }));
