@@ -305,6 +305,7 @@ const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 
 const pad = n => String(n).padStart(2, "0");
 const todayStr = () => { const d = new Date(); return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()); };
 const curMonth = () => todayStr().slice(0, 7);
+const addDays = (d, n) => { const x = new Date(d + "T00:00:00"); x.setDate(x.getDate() + n); return x.getFullYear() + "-" + pad(x.getMonth() + 1) + "-" + pad(x.getDate()); };
 const addMonth = (m, k) => { const [y, mo] = m.split("-").map(Number); const t = y * 12 + (mo - 1) + k; return Math.floor(t / 12) + "-" + pad((t % 12) + 1); };
 const diffMonth = (a, b) => { const [y1, m1] = a.split("-").map(Number), [y2, m2] = b.split("-").map(Number); return (y2 * 12 + m2) - (y1 * 12 + m1); };
 const BLN = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
@@ -370,6 +371,7 @@ function normal(c) {
   c.darurat = Object.assign({ target: 0, setoran: 0, bulanTarget: "", catatan: "", langkah: [] }, c.darurat || {});
   if (!Array.isArray(c.darurat.langkah)) c.darurat.langkah = [];
   c.profil = Object.assign({ nama: "" }, c.profil || {});
+  c.utang = Array.isArray(c.utang) ? c.utang : [];
   c.tujuan = Array.isArray(c.tujuan) ? c.tujuan : [];
   c.tujuan.forEach(g => { if (!Array.isArray(g.rincian)) g.rincian = []; if (!g.jenis) g.jenis = "lainnya"; });
   return c;
@@ -397,8 +399,8 @@ const txBulan = m => S.tx.filter(t => typeof t.tanggal === "string" && t.tanggal
 const isTitipan = id => { const a = S.cfg && S.cfg.akun.find(x => x.id === id); return !!a && a.jenis === "titipan"; };
 const realisasi = (pos, m, tipe = "keluar") => sum(txBulan(m).filter(t => !isTitipan(t.akun) && (t.tipe === tipe || (tipe === "keluar" && t.tipe === "transfer")) && t.pos && t.pos === pos), "jumlah");
 // spending against the budget: real expenses plus transfers tagged to a budget item (e.g. the monthly mutual-fund top-up)
-const isKeluar = t => !isTitipan(t.akun) && (t.tipe === "keluar" || (t.tipe === "transfer" && !!t.pos));
-const isMasuk = t => t.tipe === "masuk" && !isTitipan(t.akun);
+const isKeluar = t => !t.utang && !isTitipan(t.akun) && (t.tipe === "keluar" || (t.tipe === "transfer" && !!t.pos));
+const isMasuk = t => t.tipe === "masuk" && !t.utang && !isTitipan(t.akun);
 const cicilanList = () => S.cfg.anggaran.pengeluaran.filter(p => p.bulanTerakhir);
 function sisaCicilan(p) {
   const cur = curMonth();
@@ -432,9 +434,10 @@ function rencana() {
   const masukLain = sum(tbIni.filter(t => isMasuk(t) && !incIds.has(t.pos)), "jumlah");
   const keluarLain = sum(tbIni.filter(t => isKeluar(t) && !aktifIni.some(p => p.id === t.pos)), "jumlah");
   const lebih = sum(aktifIni, p => Math.max(0, realisasi(p.id, cur) - p.jumlah));
+  const arusUtang = sum(tbIni.filter(t => t.utang && !isTitipan(t.akun)), t => t.tipe === "masuk" ? t.jumlah : -t.jumlah);
   for (let i = 0; i < 72; i++) {
     const m = addMonth(cur, i), sisa = sisaRencana(m);
-    let avail = Math.max(0, sisa); if (i === 0) avail = Math.max(0, sisa + masukLain - keluarLain - lebih - setorIni);
+    let avail = Math.max(0, sisa); if (i === 0) avail = Math.max(0, sisa + masukLain - keluarLain - lebih + arusUtang - setorIni);
     const row = { m, sisa, alloc: {}, bebas: 0 };
     for (const p of P) {
       if (p.done || !p.target) continue;
@@ -458,14 +461,21 @@ function rencana() {
 }
 const emasGram = () => (Number(S.cfg.emas.gram) || 0) + (Number(S.cfg.emas.gramCicilan) || 0);
 const emasNilai = () => emasGram() * (Number(S.cfg.emas.harga) || 0);
+/* debts (utang: you owe) and loans you gave (piutang: others owe you); paid via transactions tagged utang:<id> */
+const utangById = id => S.cfg.utang.find(u => u.id === id);
+const sisaUtang = u => Math.max(0, (Number(u.jumlah) || 0) - sum(S.tx.filter(t => t.utang === u.id && (u.arah === "piutang" ? t.tipe === "masuk" : t.tipe === "keluar")), "jumlah"));
+const utangAktif = arah => S.cfg.utang.filter(u => u.arah === arah && sisaUtang(u) > 0);
 function kekayaan() {
   const likuid = sum(S.cfg.akun.filter(a => LIKUID.includes(a.jenis)), a => saldo(a));
   const invest = sum(S.cfg.akun.filter(a => !LIKUID.includes(a.jenis) && a.jenis !== "titipan"), a => saldo(a));
   const emas = emasNilai();
-  const utang = sum(cicilanList(), p => sisaCicilan(p).utang);
-  return { likuid, invest, emas, utang, bersih: likuid + invest + emas - utang };
+  const cicilan = sum(cicilanList(), p => sisaCicilan(p).utang);
+  const utangLain = sum(utangAktif("utang"), sisaUtang), piutang = sum(utangAktif("piutang"), sisaUtang);
+  const utang = cicilan + utangLain;
+  return { likuid, invest, emas, cicilan, utangLain, piutang, utang, bersih: likuid + invest + emas + piutang - utang };
 }
 const posNama = t => {
+  if (t.utang) { const u = utangById(t.utang), n = u ? u.nama : "?"; return u && u.arah === "piutang" ? (t.tipe === "masuk" ? "Piutang kembali dari " : "Pinjamkan ke ") + n : (t.tipe === "keluar" ? "Bayar utang ke " : "Pinjam dari ") + n; }
   if (t.tipe === "transfer") { const k = akunById(t.keAkun), kn = k ? k.nama : "akun terhapus"; const p = t.pos && S.cfg.anggaran.pengeluaran.find(x => x.id === t.pos); return p ? p.nama + " → " + kn : "Transfer ke " + kn; }
   const list = t.tipe === "masuk" ? S.cfg.anggaran.pemasukan : S.cfg.anggaran.pengeluaran;
   const p = list.find(x => x.id === t.pos); return p ? p.nama : (t.tipe === "masuk" ? "Pemasukan lain" : "Pengeluaran lain");
@@ -594,8 +604,9 @@ function vBeranda() {
   return `<div class="stack">
   <section class="hero"><div class="lbl">Total saldo kas <button data-act="hide" aria-label="${S.hide ? "Tampilkan" : "Sembunyikan"} saldo">${ic(S.hide ? "eyeoff" : "eye")}</button></div>
     <div class="big amt">${hid(rp(k.likuid))}</div>
-    <div class="hero-row"><div><div class="k">Kekayaan bersih</div><div class="v amt">${hid(rpJt(k.bersih))}</div></div><div><div class="k">Sisa cicilan</div><div class="v amt">${hid(rpJt(k.utang))}</div></div></div>
+    <div class="hero-row"><div><div class="k">Kekayaan bersih</div><div class="v amt">${hid(rpJt(k.bersih))}</div></div><div><div class="k">Sisa utang</div><div class="v amt">${hid(rpJt(k.utang))}</div></div></div>
   </section>
+  ${(() => { const due = utangAktif("utang").filter(u => u.jatuhTempo && u.jatuhTempo <= addDays(todayStr(), 7)); return due.length ? `<a class="callout" href="#aset" style="text-decoration:none;color:inherit">${ic("alert")}<span><b>${due.length} utang segera jatuh tempo:</b> ${due.map(u => esc(u.nama) + " " + esc(rp(sisaUtang(u)))).join(", ")}. Ketuk untuk bayar.</span></a>` : ""; })()}
   <div class="quick">
     <button data-act="add-tx">${'<span class="c">' + ic("plus") + "</span>"}Catat</button>
     <button data-act="transfer"><span class="c">${ic("swap")}</span>Transfer</button>
@@ -706,21 +717,36 @@ function vRencana() {
   </div>`;
 }
 
+function jatuhTempoPill(u) {
+  if (!u.jatuhTempo) return "";
+  const d = Math.round((new Date(u.jatuhTempo + "T00:00:00") - new Date(todayStr() + "T00:00:00")) / 864e5);
+  return d < 0 ? `<span class="pill bad">lewat ${-d} hari</span>` : d === 0 ? '<span class="pill bad">jatuh tempo hari ini</span>' : d <= 7 ? `<span class="pill warn">${d} hari lagi</span>` : "";
+}
+function utangCard() {
+  const list = S.cfg.utang.slice().sort((a, b) => (sisaUtang(a) > 0 ? 0 : 1) - (sisaUtang(b) > 0 ? 0 : 1) || (a.jatuhTempo || "9999").localeCompare(b.jatuhTempo || "9999"));
+  const tot = arah => sum(utangAktif(arah), sisaUtang);
+  const row = u => { const s = sisaUtang(u), lunas = s <= 0, out = u.arah !== "piutang";
+    return `<div class="row tap" data-act="edit-utang" data-id="${esc(u.id)}"><span class="ib ${lunas ? "lime" : out ? "bad" : ""}">${ic(lunas ? "check" : out ? "alert" : "swap")}</span><div class="main"><div class="t">${out ? "Utang ke " : "Dipinjam "}${esc(u.nama)} ${lunas ? '<span class="pill good">lunas</span>' : jatuhTempoPill(u)}</div><div class="s amt">${lunas ? "Total " + rp(u.jumlah) : `sisa ${rp(s)} dari ${rp(u.jumlah)}`}${u.jatuhTempo ? " · jatuh tempo " + esc(dLabel(u.jatuhTempo)) : ""}</div>${u.catatan ? `<div class="s">${esc(u.catatan)}</div>` : ""}</div>${lunas ? "" : `<button class="btn sm ${out ? "primary" : ""}" data-act="bayar-utang" data-id="${esc(u.id)}">${out ? "Bayar" : "Terima"}</button>`}</div>`; };
+  return `<section class="card"><div class="card-h"><h2>Utang &amp; piutang</h2><button class="btn sm" data-act="add-utang">${ic("plus")}Catat</button></div>
+    ${list.length ? `<div class="tiles" style="margin-bottom:6px"><div class="tile"><div class="k">Aku berutang</div><div class="v amt ${tot("utang") ? "down" : ""}">${rp(tot("utang"))}</div></div><div class="tile"><div class="k">Orang berutang ke aku</div><div class="v amt">${rp(tot("piutang"))}</div></div></div>${list.map(row).join("")}` : '<p class="note" style="margin:0">Belum ada catatan. Ketuk Catat untuk menambah utang yang belum dibayar, atau uang yang kamu pinjamkan ke orang.</p>'}
+  </section>`;
+}
 function vAset() {
   const k = kekayaan(), e = S.cfg.emas, cur = curMonth();
   const groups = Object.keys(JENIS).map(j => ({ j, list: S.cfg.akun.filter(a => a.jenis === j) })).filter(g => g.list.length);
   const cic = cicilanList().slice().sort((a, b) => a.bulanTerakhir.localeCompare(b.bulanTerakhir));
   return `<div class="stack">
   <section class="hero"><div class="lbl">Kekayaan bersih <button data-act="hide" aria-label="${S.hide ? "Tampilkan" : "Sembunyikan"} saldo">${ic(S.hide ? "eyeoff" : "eye")}</button></div><div class="big amt">${hid(rp(k.bersih))}</div>
-    <div class="hero-row"><div><div class="k">Total aset</div><div class="v amt">${hid(rpJt(k.likuid + k.invest + k.emas))}</div></div><div><div class="k">Sisa utang cicilan</div><div class="v amt">${hid(rpJt(k.utang))}</div></div></div></section>
+    <div class="hero-row"><div><div class="k">Total aset</div><div class="v amt">${hid(rpJt(k.likuid + k.invest + k.emas + k.piutang))}</div></div><div><div class="k">Sisa utang</div><div class="v amt">${hid(rpJt(k.utang))}</div></div></div></section>
   <button class="btn block" data-act="add" data-list="akun">${ic("plus")}Tambah rekening</button>
   ${groups.map(g => `<section class="card"><div class="card-h"><h2>${JENIS[g.j]}</h2>${g.j === "titipan" ? `</div><p class="note" style="margin:-8px 0 4px">Bukan uangmu. Tidak dihitung di saldo kas, kekayaan, maupun anggaran.</p><div class="card-h" style="margin:0">` : ""}<span class="amt" style="font-weight:600">${hid(rp(sum(g.list, a => saldo(a))))}</span></div>${g.list.map(a => `<div class="row tap" data-act="nilai" data-id="${esc(a.id)}"><span class="ib ${a.darurat ? "dark" : ""}">${ic(a.darurat ? "shield" : JENIS_IC[a.jenis] || "tag")}</span><div class="main"><div class="t">${esc(a.nama)}</div><div class="s">${a.darurat ? "Dana darurat · " : ""}${!LIKUID.includes(a.jenis) && a.diperbarui ? "nilai per " + new Date(a.diperbarui).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" }) : "ketuk untuk ubah saldo"}</div></div><div class="r amt">${hid(rp(saldo(a)))}</div></div>`).join("")}</section>`).join("")}
   <section class="card"><div class="card-h"><h2>Emas</h2><button class="link" data-act="emas">Ubah harga ${ic("right")}</button></div>
     <div class="row"><span class="ib" style="color:var(--gold)">${ic("coin")}</span><div class="main"><div class="t">${nf.format(emasGram())} gram</div><div class="s">${nf.format(e.gram)} g milik · ${nf.format(e.gramCicilan)} g masih dicicil</div></div><div class="r amt" style="color:var(--gold)">${e.harga ? hid(rp(k.emas)) : "–"}<small>${e.harga ? "buyback " + rp(e.harga) + "/g" : "harga belum diisi"}</small></div></div>
   </section>
-  <section class="card"><div class="card-h"><h2>Cicilan</h2><span class="amt" style="font-weight:600">${rp(k.utang)}</span></div>
+  <section class="card"><div class="card-h"><h2>Cicilan</h2><span class="amt" style="font-weight:600">${rp(k.cicilan)}</span></div>
     ${cic.map(p => { const s = sisaCicilan(p); return `<div class="row"><span class="ib ${s.lunas ? "lime" : ""}">${ic(s.lunas ? "check" : "card")}</span><div class="main"><div class="t">${esc(p.nama)}</div><div class="s amt">${rp(p.jumlah)}/bln · lunas ${mLabel(p.bulanTerakhir, true)}</div><div class="s">${s.lunas ? "Sudah lunas" : `${s.n}× lagi · sisa ${rp(s.utang)}`} ${!s.lunas ? (s.sudah ? '<span class="pill good">bulan ini dibayar</span>' : '<span class="pill warn">belum dibayar</span>') : ""}</div></div>${!s.lunas && !s.sudah && aktif(p, cur) ? `<button class="btn primary sm" data-act="bayar" data-id="${esc(p.id)}">Bayar</button>` : ""}</div>`; }).join("") || '<p class="note">Tidak ada cicilan.</p>'}
-  </section></div>`;
+  </section>
+  ${utangCard()}</div>`;
 }
 
 /* ---------- settings ---------- */
@@ -845,6 +871,7 @@ function openTx(existing, preset) {
       ${t.tipe === "transfer" ? lbl("Ke", `<select class="input" id="txKe"><option value="">Pilih rekening</option>${akunOpts(t.keAkun)}</select>`) + lbl("Hitung sebagai pos anggaran", `<select class="input" id="txPosT"><option value="">Tidak (tabungan / pindah saldo biasa)</option>${S.cfg.anggaran.pengeluaran.filter(p => aktif(p, m) || p.id === t.pos).map(p => `<option value="${esc(p.id)}" ${p.id === t.pos ? "selected" : ""}>${esc(p.nama)}</option>`).join("")}</select>`) :
         lbl(t.tipe === "masuk" ? "Sumber" : "Pos anggaran", `<select class="input" id="txPos">${list.map(p => `<option value="${esc(p.id)}" ${p.id === t.pos ? "selected" : ""}>${esc(p.nama)}</option>`).join("")}<option value="" ${!t.pos ? "selected" : ""}>${t.tipe === "masuk" ? "Pemasukan lain (THR, gaji ke-13, dll.)" : "Lainnya (di luar anggaran)"}</option></select>`)}
       ${lbl("Catatan (opsional)", `<input class="input" id="txCatatan" value="${esc(t.catatan || "")}" maxlength="140">`)}
+      ${t.utang && utangById(t.utang) ? `<p class="note" style="margin:0">${esc(posNama(t))}. Tidak dihitung sebagai pengeluaran atau pemasukan anggaran.</p>` : ""}
       ${isTitipan(t.akun) || isTitipan(t.keAkun) ? `<p class="note" style="margin:0">Transaksi uang titipan tidak dihitung ke anggaran dan rencanamu.</p>` : ""}
       <p class="note down" id="txErr" hidden></p>
       <div class="actions">${existing ? `<button type="button" class="btn danger" id="txDel">Hapus</button>` : ""}<span class="sp"></span><button type="button" class="btn" id="txBatal">Batal</button><button type="submit" class="btn primary">Simpan</button></div></form>`;
@@ -864,6 +891,7 @@ function openTx(existing, preset) {
       if (msg) { err.textContent = msg; err.hidden = false; return; }
       const out = { id: t.id, tipe: t.tipe, tanggal: t.tanggal, jumlah: t.jumlah, akun: t.akun, catatan: t.catatan, dibuat: t.dibuat || Date.now() };
       if (t.tipe === "transfer") { out.keAkun = t.keAkun; if (t.pos) out.pos = t.pos; } else out.pos = t.pos || "";
+      if (t.utang && t.tipe !== "transfer") { out.utang = t.utang; out.pos = ""; }
       saveTx(out);
       if (existing) { closeSheet(); toast("Transaksi diperbarui"); } else receipt(out);
     });
@@ -986,6 +1014,37 @@ function openTambahan() {
   };
   openSheet("", draw);
 }
+function openUtang(existing) {
+  const u = existing ? clone(existing) : { id: uid(), arah: "utang", nama: "", jumlah: 0, tanggal: todayStr(), jatuhTempo: "", catatan: "" };
+  const draw = box => {
+    const out = u.arah !== "piutang", dibayar = existing ? (Number(existing.jumlah) || 0) - sisaUtang(existing) : 0;
+    box.innerHTML = `<h3>${existing ? "Ubah catatan" : "Catat utang / piutang"}</h3><form class="form" id="utForm" novalidate>
+      <div class="segbtn" style="grid-template-columns:1fr 1fr" role="group" aria-label="Jenis">${[["utang", "Aku berutang"], ["piutang", "Orang berutang ke aku"]].map(([k, l]) => `<button type="button" data-ar="${k}" class="${u.arah === k ? "on" : ""}">${l}</button>`).join("")}</div>
+      ${lbl(out ? "Ke siapa" : "Siapa yang pinjam", `<input class="input" id="utNama" maxlength="60" value="${esc(u.nama)}" placeholder="contoh: Andi, Koperasi kantor">`)}
+      ${lbl("Jumlah utang", `<input class="input big" id="utJumlah" inputmode="numeric" value="${u.jumlah ? nf.format(u.jumlah) : ""}" placeholder="Rp 0">`)}
+      <div class="grid2">${lbl("Tanggal pinjam", `<input class="input" id="utTgl" type="date" value="${esc(u.tanggal || "")}">`)}${lbl("Jatuh tempo (opsional)", `<input class="input" id="utTempo" type="date" value="${esc(u.jatuhTempo || "")}">`)}</div>
+      ${lbl("Catatan (opsional)", `<input class="input" id="utCat" maxlength="140" value="${esc(u.catatan || "")}">`)}
+      ${dibayar > 0 ? `<p class="note" style="margin:0">Sudah ${out ? "dibayar" : "diterima"} ${rp(dibayar)}. Sisa dihitung dari transaksi pembayaran.</p>` : ""}
+      <p class="note down" id="utErr" hidden></p>
+      <div class="actions">${existing ? '<button type="button" class="btn danger" id="utDel">Hapus</button>' : ""}<span class="sp"></span><button type="button" class="btn" id="utBatal">Batal</button><button class="btn primary">Simpan</button></div></form>`;
+    const grab = () => { u.nama = $("#utNama", box).value.trim(); u.jumlah = parseRp($("#utJumlah", box).value); u.tanggal = $("#utTgl", box).value; u.jatuhTempo = $("#utTempo", box).value; u.catatan = $("#utCat", box).value.trim(); };
+    moneyField($("#utJumlah", box));
+    box.querySelectorAll("[data-ar]").forEach(b => b.addEventListener("click", () => { grab(); u.arah = b.dataset.ar; draw(box); }));
+    $("#utBatal", box).addEventListener("click", closeSheet);
+    const del = $("#utDel", box);
+    if (del) del.addEventListener("click", () => { if (del.classList.contains("armed")) { const c = clone(S.cfg); c.utang = c.utang.filter(x => x.id !== u.id); closeSheet(); saveCfg(c); toast("Catatan dihapus"); } else { del.classList.add("armed"); del.textContent = "Ketuk lagi untuk hapus"; } });
+    $("#utForm", box).addEventListener("submit", e => {
+      e.preventDefault(); grab();
+      const err = $("#utErr", box);
+      if (!u.nama) { err.textContent = "Isi nama orangnya."; err.hidden = false; return; }
+      if (!u.jumlah) { err.textContent = "Isi jumlah utangnya."; err.hidden = false; return; }
+      const c = clone(S.cfg); const i = c.utang.findIndex(x => x.id === u.id);
+      if (i >= 0) c.utang[i] = u; else c.utang.push(u);
+      closeSheet(); saveCfg(c); toast(existing ? "Catatan diperbarui" : "Utang dicatat");
+    });
+  };
+  openSheet("", draw);
+}
 function openNilai(id) {
   const a = akunById(id); if (!a) return;
   openSheet(`<h3>${esc(a.nama)}</h3><form class="form" id="nf" novalidate>${lbl(LIKUID.includes(a.jenis) ? "Saldo sekarang" : "Nilai pasar sekarang", `<input class="input big" id="nv" inputmode="numeric" value="${nf.format(saldo(a))}">`)}
@@ -1069,6 +1128,9 @@ $("#view").addEventListener("click", e => {
   else if (act === "bayar") { const p = S.cfg.anggaran.pengeluaran.find(x => x.id === b.dataset.id); if (p) openTx(null, { tipe: "keluar", pos: p.id, jumlah: p.jumlah, catatan: "Cicilan " + mLabel(curMonth(), true) }); }
   else if (act === "setor-pot") setorPot(b.dataset.key);
   else if (act === "tambahan") openTambahan();
+  else if (act === "add-utang") openUtang(null);
+  else if (act === "edit-utang") { if (!e.target.closest("button")) openUtang(utangById(b.dataset.id)); }
+  else if (act === "bayar-utang") { const u = utangById(b.dataset.id); if (u) { const out = u.arah !== "piutang"; openTx(null, { tipe: out ? "keluar" : "masuk", jumlah: sisaUtang(u), utang: u.id, catatan: (out ? "Bayar utang ke " : "Terima dari ") + u.nama }); } }
   else if (act === "selesai" || act === "aktifkan") { const c = clone(S.cfg); const g = c.tujuan.find(x => x.id === b.dataset.id); if (g) { g.selesai = act === "selesai"; saveCfg(c); toast(act === "selesai" ? "Ditandai sudah terpakai" : "Target aktif lagi"); } }
   else if (act === "langkah") { const c = clone(S.cfg); const l = c.darurat.langkah[Number(b.dataset.i)]; if (l) { l.selesai = b.checked; saveCfg(c); } }
   else if (act === "mulai") { const nb = $("#namaBaru"); saveCfg(cfgKosong(nb ? nb.value.trim() : "")); location.hash = "#atur"; toast("Buku dibuat. Isi rekening dan anggaranmu di sini."); }
