@@ -388,6 +388,7 @@ function saldo(a) {
     if (t.tipe === "masuk" && t.akun === a.id) s += j;
     else if (t.tipe === "keluar" && t.akun === a.id) s -= j;
     else if (t.tipe === "transfer") { if (t.akun === a.id) s -= j; if (t.keAkun === a.id) s += j; }
+    if (t.titipan === a.id && t.akun !== a.id) s += t.tipe === "masuk" ? j : t.tipe === "keluar" ? -j : 0;
   }
   return s;
 }
@@ -396,11 +397,12 @@ const totalMasuk = () => sum(S.cfg.anggaran.pemasukan, "jumlah");
 const keluarAktif = m => S.cfg.anggaran.pengeluaran.filter(p => aktif(p, m));
 const sisaRencana = m => totalMasuk() - sum(keluarAktif(m), "jumlah");
 const txBulan = m => S.tx.filter(t => typeof t.tanggal === "string" && t.tanggal.slice(0, 7) === m);
+const titipanList = () => S.cfg.akun.filter(a => a.jenis === "titipan");
 const isTitipan = id => { const a = S.cfg && S.cfg.akun.find(x => x.id === id); return !!a && a.jenis === "titipan"; };
-const realisasi = (pos, m, tipe = "keluar") => sum(txBulan(m).filter(t => !isTitipan(t.akun) && (t.tipe === tipe || (tipe === "keluar" && t.tipe === "transfer")) && t.pos && t.pos === pos), "jumlah");
+const realisasi = (pos, m, tipe = "keluar") => sum(txBulan(m).filter(t => !t.titipan && !isTitipan(t.akun) && (t.tipe === tipe || (tipe === "keluar" && t.tipe === "transfer")) && t.pos && t.pos === pos), "jumlah");
 // spending against the budget: real expenses plus transfers tagged to a budget item (e.g. the monthly mutual-fund top-up)
-const isKeluar = t => !t.utang && !isTitipan(t.akun) && (t.tipe === "keluar" || (t.tipe === "transfer" && !!t.pos));
-const isMasuk = t => t.tipe === "masuk" && !t.utang && !isTitipan(t.akun);
+const isKeluar = t => !t.utang && !t.titipan && !isTitipan(t.akun) && (t.tipe === "keluar" || (t.tipe === "transfer" && !!t.pos));
+const isMasuk = t => t.tipe === "masuk" && !t.utang && !t.titipan && !isTitipan(t.akun);
 const cicilanList = () => S.cfg.anggaran.pengeluaran.filter(p => p.bulanTerakhir);
 function sisaCicilan(p) {
   const cur = curMonth();
@@ -466,13 +468,14 @@ const utangById = id => S.cfg.utang.find(u => u.id === id);
 const sisaUtang = u => Math.max(0, (Number(u.jumlah) || 0) - sum(S.tx.filter(t => t.utang === u.id && (u.arah === "piutang" ? t.tipe === "masuk" : t.tipe === "keluar")), "jumlah"));
 const utangAktif = arah => S.cfg.utang.filter(u => u.arah === arah && sisaUtang(u) > 0);
 function kekayaan() {
-  const likuid = sum(S.cfg.akun.filter(a => LIKUID.includes(a.jenis)), a => saldo(a));
+  const titipan = sum(titipanList(), a => saldo(a));
+  const likuid = sum(S.cfg.akun.filter(a => LIKUID.includes(a.jenis)), a => saldo(a)) - titipan;
   const invest = sum(S.cfg.akun.filter(a => !LIKUID.includes(a.jenis) && a.jenis !== "titipan"), a => saldo(a));
   const emas = emasNilai();
   const cicilan = sum(cicilanList(), p => sisaCicilan(p).utang);
   const utangLain = sum(utangAktif("utang"), sisaUtang), piutang = sum(utangAktif("piutang"), sisaUtang);
   const utang = cicilan + utangLain;
-  return { likuid, invest, emas, cicilan, utangLain, piutang, utang, bersih: likuid + invest + emas + piutang - utang };
+  return { titipan, likuid, invest, emas, cicilan, utangLain, piutang, utang, bersih: likuid + invest + emas + piutang - utang };
 }
 const posNama = t => {
   if (t.utang) { const u = utangById(t.utang), n = u ? u.nama : "?"; return u && u.arah === "piutang" ? (t.tipe === "masuk" ? "Piutang kembali dari " : "Pinjamkan ke ") + n : (t.tipe === "keluar" ? "Bayar utang ke " : "Pinjam dari ") + n; }
@@ -545,7 +548,8 @@ function txRow(t) {
   const icon = t.tipe === "transfer" ? "swap" : posIcon(nama, t.tipe);
   const cls = t.tipe === "masuk" ? "up" : t.tipe === "keluar" ? "down" : "";
   const sign = t.tipe === "masuk" ? "+" : t.tipe === "keluar" ? "−" : "";
-  return `<div class="row tap" data-act="edit-tx" data-id="${esc(t.id)}"><span class="ib ${t.tipe === "masuk" ? "lime" : ""}">${ic(icon)}</span><div class="main"><div class="t">${esc(nama)}</div><div class="s">${esc(a ? a.nama : "Akun terhapus")}${t.catatan ? " · " + esc(t.catatan) : ""}</div></div><div class="r amt ${cls}">${sign}${rp(t.jumlah)}</div></div>`;
+  const tt = t.titipan && akunById(t.titipan);
+  return `<div class="row tap" data-act="edit-tx" data-id="${esc(t.id)}"><span class="ib ${t.tipe === "masuk" ? "lime" : ""}">${ic(icon)}</span><div class="main"><div class="t">${esc(nama)}${tt ? ` <span class="pill">${esc(tt.nama)}</span>` : ""}</div><div class="s">${esc(a ? a.nama : "Akun terhapus")}${t.catatan ? " · " + esc(t.catatan) : ""}</div></div><div class="r amt ${cls}">${sign}${rp(t.jumlah)}</div></div>`;
 }
 function ring(pct, color, size = 84, stroke = 9) {
   const r = (size - stroke) / 2, c = 2 * Math.PI * r, p = Math.max(0, Math.min(1, pct));
@@ -739,7 +743,7 @@ function vAset() {
   <section class="hero"><div class="lbl">Kekayaan bersih <button data-act="hide" aria-label="${S.hide ? "Tampilkan" : "Sembunyikan"} saldo">${ic(S.hide ? "eyeoff" : "eye")}</button></div><div class="big amt">${hid(rp(k.bersih))}</div>
     <div class="hero-row"><div><div class="k">Total aset</div><div class="v amt">${hid(rpJt(k.likuid + k.invest + k.emas + k.piutang))}</div></div><div><div class="k">Sisa utang</div><div class="v amt">${hid(rpJt(k.utang))}</div></div></div></section>
   <button class="btn block" data-act="add" data-list="akun">${ic("plus")}Tambah rekening</button>
-  ${groups.map(g => `<section class="card"><div class="card-h"><h2>${JENIS[g.j]}</h2>${g.j === "titipan" ? `</div><p class="note" style="margin:-8px 0 4px">Bukan uangmu. Tidak dihitung di saldo kas, kekayaan, maupun anggaran.</p><div class="card-h" style="margin:0">` : ""}<span class="amt" style="font-weight:600">${hid(rp(sum(g.list, a => saldo(a))))}</span></div>${g.list.map(a => `<div class="row tap" data-act="nilai" data-id="${esc(a.id)}"><span class="ib ${a.darurat ? "dark" : ""}">${ic(a.darurat ? "shield" : JENIS_IC[a.jenis] || "tag")}</span><div class="main"><div class="t">${esc(a.nama)}</div><div class="s">${a.darurat ? "Dana darurat · " : ""}${!LIKUID.includes(a.jenis) && a.diperbarui ? "nilai per " + new Date(a.diperbarui).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" }) : "ketuk untuk ubah saldo"}</div></div><div class="r amt">${hid(rp(saldo(a)))}</div></div>`).join("")}</section>`).join("")}
+  ${groups.map(g => `<section class="card"><div class="card-h"><h2>${JENIS[g.j]}</h2>${g.j === "titipan" ? `</div><p class="note" style="margin:-8px 0 4px">Uang orang lain yang tersimpan di rekening-rekeningmu. Sudah termasuk di saldo rekening, jadi dikurangkan dari kas dan kekayaanmu. Ketuk untuk menyesuaikan jumlahnya.</p><div class="card-h" style="margin:0">` : ""}<span class="amt" style="font-weight:600">${hid(rp(sum(g.list, a => saldo(a))))}</span></div>${g.list.map(a => `<div class="row tap" data-act="nilai" data-id="${esc(a.id)}"><span class="ib ${a.darurat ? "dark" : ""}">${ic(a.darurat ? "shield" : JENIS_IC[a.jenis] || "tag")}</span><div class="main"><div class="t">${esc(a.nama)}</div><div class="s">${a.darurat ? "Dana darurat · " : ""}${!LIKUID.includes(a.jenis) && a.diperbarui ? "nilai per " + new Date(a.diperbarui).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" }) : "ketuk untuk ubah saldo"}</div></div><div class="r amt">${hid(rp(saldo(a)))}</div></div>`).join("")}</section>`).join("")}
   <section class="card"><div class="card-h"><h2>Emas</h2><button class="link" data-act="emas">Ubah harga ${ic("right")}</button></div>
     <div class="row"><span class="ib" style="color:var(--gold)">${ic("coin")}</span><div class="main"><div class="t">${nf.format(emasGram())} gram</div><div class="s">${nf.format(e.gram)} g milik · ${nf.format(e.gramCicilan)} g masih dicicil</div></div><div class="r amt" style="color:var(--gold)">${e.harga ? hid(rp(k.emas)) : "–"}<small>${e.harga ? "buyback " + rp(e.harga) + "/g" : "harga belum diisi"}</small></div></div>
   </section>
@@ -859,7 +863,7 @@ function openTx(existing, preset) {
   const likuid = S.cfg.akun.filter(a => LIKUID.includes(a.jenis) && !a.darurat);
   const def = (likuid[0] || S.cfg.akun[0] || {}).id || "";
   const t = existing ? clone(existing) : Object.assign({ id: uid(), tipe: "keluar", tanggal: todayStr(), jumlah: 0, akun: def, keAkun: "", pos: "", catatan: "" }, preset || {});
-  const akunOpts = s => S.cfg.akun.map(a => `<option value="${esc(a.id)}" ${a.id === s ? "selected" : ""}>${esc(a.nama)} · ${rp(saldo(a))}</option>`).join("");
+  const akunOpts = s => S.cfg.akun.filter(a => a.jenis !== "titipan" || a.id === s).map(a => `<option value="${esc(a.id)}" ${a.id === s ? "selected" : ""}>${esc(a.nama)} · ${rp(saldo(a))}</option>`).join("");
   const draw = box => {
     const m = (t.tanggal || todayStr()).slice(0, 7);
     const list = t.tipe === "masuk" ? S.cfg.anggaran.pemasukan : S.cfg.anggaran.pengeluaran.filter(p => aktif(p, m) || p.id === t.pos);
@@ -872,11 +876,13 @@ function openTx(existing, preset) {
         lbl(t.tipe === "masuk" ? "Sumber" : "Pos anggaran", `<select class="input" id="txPos">${list.map(p => `<option value="${esc(p.id)}" ${p.id === t.pos ? "selected" : ""}>${esc(p.nama)}</option>`).join("")}<option value="" ${!t.pos ? "selected" : ""}>${t.tipe === "masuk" ? "Pemasukan lain (THR, gaji ke-13, dll.)" : "Lainnya (di luar anggaran)"}</option></select>`)}
       ${lbl("Catatan (opsional)", `<input class="input" id="txCatatan" value="${esc(t.catatan || "")}" maxlength="140">`)}
       ${t.utang && utangById(t.utang) ? `<p class="note" style="margin:0">${esc(posNama(t))}. Tidak dihitung sebagai pengeluaran atau pemasukan anggaran.</p>` : ""}
+      ${t.tipe !== "transfer" && titipanList().length ? titipanList().map(a => `<label class="check" style="border:0;padding:0"><input type="checkbox" class="txTit" value="${esc(a.id)}" ${t.titipan === a.id ? "checked" : ""}><span>${t.tipe === "masuk" ? "Uang ini milik / untuk" : "Dibayar pakai"} <b>${esc(a.nama)}</b>, tidak dihitung ke anggaranmu</span></label>`).join("") : ""}
       ${isTitipan(t.akun) || isTitipan(t.keAkun) ? `<p class="note" style="margin:0">Transaksi uang titipan tidak dihitung ke anggaran dan rencanamu.</p>` : ""}
       <p class="note down" id="txErr" hidden></p>
       <div class="actions">${existing ? `<button type="button" class="btn danger" id="txDel">Hapus</button>` : ""}<span class="sp"></span><button type="button" class="btn" id="txBatal">Batal</button><button type="submit" class="btn primary">Simpan</button></div></form>`;
-    const grab = () => { t.jumlah = parseRp($("#txJumlah", box).value); t.tanggal = $("#txTanggal", box).value; t.akun = $("#txAkun", box).value; t.catatan = $("#txCatatan", box).value.trim(); if ($("#txKe", box)) t.keAkun = $("#txKe", box).value; if ($("#txPosT", box)) t.pos = $("#txPosT", box).value; if ($("#txPos", box)) t.pos = $("#txPos", box).value; };
+    const grab = () => { const tit = [...box.querySelectorAll(".txTit")].find(x => x.checked); t.titipan = tit ? tit.value : ""; t.jumlah = parseRp($("#txJumlah", box).value); t.tanggal = $("#txTanggal", box).value; t.akun = $("#txAkun", box).value; t.catatan = $("#txCatatan", box).value.trim(); if ($("#txKe", box)) t.keAkun = $("#txKe", box).value; if ($("#txPosT", box)) t.pos = $("#txPosT", box).value; if ($("#txPos", box)) t.pos = $("#txPos", box).value; };
     moneyField($("#txJumlah", box));
+    box.querySelectorAll(".txTit").forEach(cb => cb.addEventListener("change", () => { if (cb.checked) box.querySelectorAll(".txTit").forEach(o => { if (o !== cb) o.checked = false; }); }));
     $("#txAkun", box).addEventListener("change", () => { const was = isTitipan(t.akun); grab(); if (was !== isTitipan(t.akun)) draw(box); });
     const ke = $("#txKe", box), pt = $("#txPosT", box);
     if (ke && pt) ke.addEventListener("change", () => { const a = akunById(ke.value); const inv = S.cfg.anggaran.pengeluaran.find(p => p.kelompok === "investasi" && aktif(p, m)); if (a && !LIKUID.includes(a.jenis) && inv && !pt.value) pt.value = inv.id; });
@@ -892,6 +898,7 @@ function openTx(existing, preset) {
       const out = { id: t.id, tipe: t.tipe, tanggal: t.tanggal, jumlah: t.jumlah, akun: t.akun, catatan: t.catatan, dibuat: t.dibuat || Date.now() };
       if (t.tipe === "transfer") { out.keAkun = t.keAkun; if (t.pos) out.pos = t.pos; } else out.pos = t.pos || "";
       if (t.utang && t.tipe !== "transfer") { out.utang = t.utang; out.pos = ""; }
+      if (t.titipan && t.tipe !== "transfer") { out.titipan = t.titipan; out.pos = ""; }
       saveTx(out);
       if (existing) { closeSheet(); toast("Transaksi diperbarui"); } else receipt(out);
     });
