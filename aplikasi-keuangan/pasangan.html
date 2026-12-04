@@ -645,6 +645,7 @@ function vRiwayat() {
   let html = "", last = "";
   for (const t of tb) { if (t.tanggal !== last) { html += `<div class="datehead">${esc(dLabel(t.tanggal))}</div>`; last = t.tanggal; } html += txRow(t); }
   return `<div class="stack">${monthNav()}
+  <a class="btn block" href="#rekap">${ic("receipt")}Rekap ${esc(mLabel(S.bulan, true))} · unduh PDF / Excel</a>
   <div class="tiles"><div class="tile" style="background:var(--surface);box-shadow:var(--shadow)"><div class="k">Masuk</div><div class="v amt up">${rp(masuk)}</div></div><div class="tile" style="background:var(--surface);box-shadow:var(--shadow)"><div class="k">Keluar</div><div class="v amt down">${rp(keluar)}</div></div></div>
   <section class="card">${tb.length ? html : `<div class="empty"><b>Belum ada transaksi di ${esc(mLabel(S.bulan, true))}</b>Ketuk tombol + untuk mencatat pemasukan, pengeluaran, atau transfer.</div>`}</section></div>`;
 }
@@ -661,6 +662,7 @@ function vAnggaran() {
   };
   const selesai = A.pengeluaran.filter(p => !aktif(p, m));
   return `<div class="stack">${monthNav()}
+  <a class="btn block" href="#rekap">${ic("receipt")}Rekap ${esc(mLabel(S.bulan, true))} · unduh PDF / Excel</a>
   <section class="hero"><div class="lbl">Sisa rencana bulan ini</div><div class="big amt">${rp(totalMasuk() - rencanaK)}</div>
     <div class="bar" style="background:var(--hero-line)"><i class="${pctAll > 1 ? "over" : ""}" style="width:${Math.min(100, pctAll * 100)}%"></i></div>
     <div class="hero-row" style="margin-top:14px"><div><div class="k">Pemasukan</div><div class="v amt">${rpJt(totalMasuk())}</div></div><div><div class="k">Terpakai / anggaran</div><div class="v amt">${rpJt(nyata)} / ${rpJt(rencanaK)}</div></div></div>
@@ -1071,8 +1073,8 @@ function openEmas() {
 }
 
 /* ---------- render & routing ---------- */
-const VIEWS = { beranda: vBeranda, riwayat: vRiwayat, anggaran: vAnggaran, rencana: vRencana, aset: vAset, atur: vAtur };
-const TITLES = { riwayat: "Riwayat transaksi", anggaran: "Anggaran", rencana: "Rencana tabungan", aset: "Aset & cicilan", atur: "Atur data" };
+const VIEWS = { beranda: vBeranda, riwayat: vRiwayat, anggaran: vAnggaran, rencana: vRencana, aset: vAset, atur: vAtur, rekap: vRekap };
+const TITLES = { rekap: "Rekap bulanan", riwayat: "Riwayat transaksi", anggaran: "Anggaran", rencana: "Rencana tabungan", aset: "Aset & cicilan", atur: "Atur data" };
 const ALIAS = { ringkasan: "beranda", transaksi: "riwayat", darurat: "rencana" };
 function greet() { const h = new Date().getHours(); return h < 11 ? "Selamat pagi," : h < 15 ? "Selamat siang," : h < 18 ? "Selamat sore," : "Selamat malam,"; }
 function render() {
@@ -1134,6 +1136,8 @@ $("#view").addEventListener("click", e => {
   else if (act === "bayar") { const p = S.cfg.anggaran.pengeluaran.find(x => x.id === b.dataset.id); if (p) openTx(null, { tipe: "keluar", pos: p.id, jumlah: p.jumlah, catatan: "Cicilan " + mLabel(curMonth(), true) }); }
   else if (act === "setor-pot") setorPot(b.dataset.key);
   else if (act === "tambahan") openTambahan();
+  else if (act === "unduh-pdf") unduhPdf(S.bulan);
+  else if (act === "unduh-csv") unduhCsv(S.bulan);
   else if (act === "add-utang") openUtang(null);
   else if (act === "edit-utang") { if (!e.target.closest("button")) openUtang(utangById(b.dataset.id)); }
   else if (act === "bayar-utang") { const u = utangById(b.dataset.id); if (u) { const out = u.arah !== "piutang"; openTx(null, { tipe: out ? "keluar" : "masuk", jumlah: sisaUtang(u), utang: u.id, catatan: (out ? "Bayar utang ke " : "Terima dari ") + u.nama }); } }
@@ -1159,6 +1163,112 @@ async function doImport(btn) {
     catch (e) { writeErr(e); return; }
   }
   S.tx = tx; S.dirty = false; S.draft = null; saveCfg(data.cfg); toast("Data dipulihkan"); location.hash = "#beranda";
+}
+/* ---------- monthly report: on screen, PDF and CSV ---------- */
+function rekapData(m) {
+  const tb = sortTx(txBulan(m)).reverse();
+  const pemIds = new Set(S.cfg.anggaran.pemasukan.map(p => p.id));
+  const items = S.cfg.anggaran.pengeluaran.filter(p => aktif(p, m) || realisasi(p.id, m) > 0);
+  const pos = items.map(p => ({ nama: p.nama, kel: KEL[p.kelompok] || "", anggaran: aktif(p, m) ? p.jumlah : 0, real: realisasi(p.id, m) }));
+  const luar = tb.filter(t => isKeluar(t) && !items.some(p => p.id === t.pos));
+  const pem = S.cfg.anggaran.pemasukan.map(p => ({ nama: p.nama, rencana: p.jumlah, real: realisasi(p.id, m, "masuk") }));
+  const pemLain = tb.filter(t => isMasuk(t) && !pemIds.has(t.pos));
+  const ids = potAkunIds();
+  const tabung = tb.filter(t => t.tipe === "transfer" && !t.pos && ids.has(t.keAkun) && !ids.has(t.akun));
+  const utang = tb.filter(t => t.utang);
+  const eff = t => t.tipe === "masuk" ? t.jumlah : t.tipe === "keluar" ? -t.jumlah : 0;
+  const bos = titipanList().map(a => {
+    const mine = t => (t.titipan === a.id || t.akun === a.id) && (Number(t.dibuat) || 0) > (Number(a.diperbarui) || 0);
+    const txs = tb.filter(t => t.titipan === a.id || t.akun === a.id);
+    const awal = saldo(a) - sum(S.tx.filter(t => mine(t) && t.tanggal >= m + "-01"), eff);
+    return { a, txs, awal, masuk: sum(txs.filter(t => t.tipe === "masuk"), "jumlah"), keluar: sum(txs.filter(t => t.tipe === "keluar"), "jumlah"), akhir: awal + sum(txs.filter(mine), eff) };
+  });
+  const totMasuk = sum(tb.filter(isMasuk), "jumlah"), totKeluar = sum(tb.filter(isKeluar), "jumlah");
+  return { m, tb, pos, luar, pem, pemLain, tabung, utang, bos, totMasuk, totKeluar, totTabung: sum(tabung, "jumlah"), totUtang: sum(utang, t => t.tipe === "keluar" ? t.jumlah : 0) };
+}
+const tag = t => t.titipan ? (akunById(t.titipan) || {}).nama || "Titipan" : t.utang ? "Utang" : t.tipe === "transfer" ? "Transfer" : "";
+const rekNama = t => { const a = akunById(t.akun), k = akunById(t.keAkun); return (a ? a.nama : "?") + (t.tipe === "transfer" ? " ke " + (k ? k.nama : "?") : ""); };
+const ket = t => posNama(t).replace("→", "ke") + (t.catatan ? " (" + t.catatan + ")" : "");
+function vRekap() {
+  const R = rekapData(S.bulan);
+  const tr = (cells, cls = "") => `<tr class="${cls}">${cells.map((c, i) => `<td class="${i && typeof c === "number" ? "r amt" : ""}">${typeof c === "number" ? rp(c) : esc(c)}</td>`).join("")}</tr>`;
+  const table = (head, rows) => `<div class="tablewrap"><table><thead><tr>${head.map((x, i) => `<th class="${i ? "r" : ""}">${esc(x)}</th>`).join("")}</tr></thead><tbody>${rows.join("") || `<tr><td colspan="${head.length}" class="mut">Tidak ada</td></tr>`}</tbody></table></div>`;
+  return `<div class="stack">${monthNav()}
+  <section class="card"><div class="card-h"><h2>Unduh rekap ${esc(mLabel(S.bulan, true))}</h2></div>
+    <div class="btnrow" style="margin-top:0"><button class="btn primary" data-act="unduh-pdf">${ic("receipt")}Unduh PDF</button><button class="btn" data-act="unduh-csv">${ic("list")}Unduh Excel (CSV)</button></div>
+    <p class="note">PDF berisi ringkasan, pengeluaran per pos, pemasukan, uang titipan bos, dan semua transaksi. CSV berisi semua transaksi untuk dibuka di Excel atau Google Sheets.</p></section>
+  <section class="card"><div class="card-h"><h2>Ringkasan</h2></div>${table(["", "Jumlah"], [tr(["Pemasukan", R.totMasuk]), tr(["Pengeluaran", R.totKeluar]), tr(["Selisih", R.totMasuk - R.totKeluar]), tr(["Disetor ke tabungan & target", R.totTabung]), tr(["Bayar utang", R.totUtang])])}</section>
+  <section class="card"><div class="card-h"><h2>Pengeluaran per pos</h2></div>${table(["Pos", "Anggaran", "Terpakai", "Sisa"], R.pos.filter(p => p.anggaran || p.real).map(p => tr([p.nama, p.anggaran, p.real, p.anggaran - p.real])).concat(R.luar.length ? [tr(["Di luar anggaran", 0, sum(R.luar, "jumlah"), -sum(R.luar, "jumlah")])] : []))}</section>
+  ${R.luar.length ? `<section class="card"><div class="card-h"><h2>Di luar anggaran</h2></div>${table(["Keterangan", "Jumlah"], R.luar.map(t => tr([dLabel(t.tanggal).split(", ")[1] + " · " + ket(t), t.jumlah])))}</section>` : ""}
+  <section class="card"><div class="card-h"><h2>Pemasukan</h2></div>${table(["Sumber", "Rencana", "Diterima"], R.pem.map(p => tr([p.nama, p.rencana, p.real])).concat(R.pemLain.map(t => tr([ket(t), 0, t.jumlah]))))}</section>
+  ${R.bos.map(b => `<section class="card"><div class="card-h"><h2>${esc(b.a.nama)}</h2></div>${table(["", "Jumlah"], [tr(["Saldo awal bulan", b.awal]), tr(["Masuk", b.masuk]), tr(["Dipakai", b.keluar]), tr(["Saldo akhir", b.akhir])])}
+    ${table(["Tanggal · keterangan", "Masuk", "Keluar"], b.txs.map(t => tr([dLabel(t.tanggal).split(", ")[1] + " · " + (t.catatan || posNama(t)) + " · " + (akunById(t.akun) || {}).nama, t.tipe === "masuk" ? t.jumlah : 0, t.tipe === "keluar" ? t.jumlah : 0])))}</section>`).join("")}
+  <section class="card"><div class="card-h"><h2>Semua transaksi (${R.tb.length})</h2></div>${table(["Tanggal · keterangan", "Masuk", "Keluar"], R.tb.map(t => tr([dLabel(t.tanggal).split(", ")[1] + " · " + ket(t) + " · " + rekNama(t) + (tag(t) ? " [" + tag(t) + "]" : ""), t.tipe === "masuk" ? t.jumlah : 0, t.tipe === "keluar" ? t.jumlah : t.tipe === "transfer" ? t.jumlah : 0])))}</section>
+  </div>`;
+}
+const loadScript = src => new Promise((ok, fail) => { if (document.querySelector(`script[src="${src}"]`)) return ok(); const s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = () => fail(new Error("load")); document.head.appendChild(s); });
+async function simpanFile(filename, data) {
+  if (window.claude && typeof window.claude.use === "function") {
+    let dl = null; try { dl = await window.claude.use("downloads"); } catch (e) { dl = null; }
+    if (dl) {
+      try { const r = await dl.save({ filename, data }); toast(r && r.status === "delivered" ? "File dikirim" : "File disimpan"); }
+      catch (e) { const c = e && e.code; toast(c === "declined" ? "Unduhan dibatalkan" : c === "host_unavailable" ? "Aplikasi ini tidak bisa menyimpan file. Buka lewat browser atau komputer." : c === "rate_limited" ? "Tunggu sebentar lalu coba lagi." : "File tidak bisa disimpan di sini."); }
+      return;
+    }
+  }
+  const blob = data instanceof Blob ? data : new Blob([data], { type: "text/csv;charset=utf-8" });
+  const url = URL.createObjectURL(blob), a = document.createElement("a");
+  a.href = url; a.download = filename; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000); toast("File diunduh");
+}
+const namaFile = (m, ext) => "Rekap Keuangan" + (namaPemilik() ? " " + namaPemilik() : "") + " " + mLabel(m, true) + "." + ext;
+function unduhCsv(m) {
+  const R = rekapData(m), q = v => { const s = String(v ?? ""); return /[;"\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+  const rows = [["Tanggal", "Jenis", "Keterangan", "Pos / kategori", "Rekening", "Ke rekening", "Masuk", "Keluar", "Uang titipan", "Utang", "Catatan"]];
+  for (const t of R.tb) {
+    const p = t.tipe === "transfer" ? "" : posNama(t);
+    rows.push([t.tanggal, { masuk: "Masuk", keluar: "Keluar", transfer: "Transfer" }[t.tipe] || t.tipe, posNama(t), p, (akunById(t.akun) || {}).nama || "", t.tipe === "transfer" ? (akunById(t.keAkun) || {}).nama || "" : "", t.tipe === "masuk" ? t.jumlah : "", t.tipe !== "masuk" ? t.jumlah : "", t.titipan ? (akunById(t.titipan) || {}).nama || "ya" : "", t.utang ? "ya" : "", t.catatan || ""]);
+  }
+  simpanFile(namaFile(m, "csv"), "\ufeff" + rows.map(r => r.map(q).join(";")).join("\r\n"));
+}
+async function unduhPdf(m) {
+  toast("Menyiapkan PDF…");
+  try {
+    await loadScript("https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js");
+    await loadScript("https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js");
+  } catch (e) { toast("Pembuat PDF tidak bisa dimuat. Periksa koneksi lalu coba lagi."); return; }
+  const R = rekapData(m), { jsPDF } = window.jspdf, doc = new jsPDF({ unit: "pt", format: "a4" });
+  const txt = s => String(s ?? "").replace(/→/g, "ke").replace(/−/g, "-").replace(/[^\x20-\x7E\u00A0-\u00FF–—·]/g, "");
+  const R$ = n => txt(rp(n)), W = doc.internal.pageSize.getWidth();
+  const green = [24, 51, 39], mint = [227, 242, 231];
+  doc.setFillColor(...green); doc.rect(0, 0, W, 78, "F");
+  doc.setTextColor(255, 255, 255); doc.setFont("helvetica", "bold"); doc.setFontSize(18);
+  doc.text(txt("Rekap Keuangan" + (namaPemilik() ? " " + namaPemilik() : "")), 40, 38);
+  doc.setFont("helvetica", "normal"); doc.setFontSize(11);
+  doc.text(txt(mLabel(m, true) + " · dibuat " + dLabel(todayStr())), 40, 58);
+  let y = 100;
+  const sec = (title, head, body, opts = {}) => {
+    if (y > 740) { doc.addPage(); y = 50; }
+    doc.setTextColor(24, 51, 39); doc.setFont("helvetica", "bold"); doc.setFontSize(12.5); doc.text(txt(title), 40, y);
+    const cs = Object.assign(Object.fromEntries(head.map((_, i) => [i, i ? { halign: "right" } : {}])), opts.columnStyles || {});
+    doc.autoTable(Object.assign({ startY: y + 8, didParseCell: d => { if (d.section === "head" && cs[d.column.index] && cs[d.column.index].halign === "right") d.cell.styles.halign = "right"; }, head: [head.map(txt)], body: body.map(r => r.map(c => typeof c === "number" ? R$(c) : txt(c))), theme: "grid", margin: { left: 40, right: 40 },
+      styles: { font: "helvetica", fontSize: 9, cellPadding: 4, lineColor: [220, 228, 222], lineWidth: 0.5, textColor: [20, 30, 25] },
+      headStyles: { fillColor: mint, textColor: [24, 51, 39], fontStyle: "bold" },
+      columnStyles: cs }, Object.assign({}, opts, { columnStyles: cs })));
+    y = doc.lastAutoTable.finalY + 26;
+  };
+  sec("Ringkasan", ["", "Jumlah"], [["Pemasukan", R.totMasuk], ["Pengeluaran", R.totKeluar], ["Selisih", R.totMasuk - R.totKeluar], ["Disetor ke tabungan & target", R.totTabung], ["Bayar utang", R.totUtang]]);
+  sec("Pengeluaran per pos", ["Pos", "Anggaran", "Terpakai", "Sisa"], R.pos.filter(p => p.anggaran || p.real).map(p => [p.nama, p.anggaran, p.real, p.anggaran - p.real]).concat(R.luar.length ? [["Di luar anggaran", 0, sum(R.luar, "jumlah"), -sum(R.luar, "jumlah")]] : []));
+  if (R.luar.length) sec("Pengeluaran di luar anggaran", ["Tanggal", "Keterangan", "Rekening", "Jumlah"], R.luar.map(t => [t.tanggal, ket(t), rekNama(t), t.jumlah]), { columnStyles: { 3: { halign: "right" } } });
+  sec("Pemasukan", ["Sumber", "Rencana", "Diterima"], R.pem.map(p => [p.nama, p.rencana, p.real]).concat(R.pemLain.map(t => [ket(t), 0, t.jumlah])));
+  for (const b of R.bos) {
+    sec(b.a.nama, ["", "Jumlah"], [["Saldo awal bulan", b.awal], ["Masuk", b.masuk], ["Dipakai", b.keluar], ["Saldo akhir", b.akhir]]);
+    if (b.txs.length) sec("Rincian " + b.a.nama, ["Tanggal", "Keterangan", "Rekening", "Masuk", "Keluar"], b.txs.map(t => [t.tanggal, t.catatan || posNama(t), (akunById(t.akun) || {}).nama || "", t.tipe === "masuk" ? t.jumlah : "", t.tipe === "keluar" ? t.jumlah : ""]), { columnStyles: { 3: { halign: "right" }, 4: { halign: "right" } } });
+  }
+  sec("Semua transaksi", ["Tanggal", "Keterangan", "Rekening", "Masuk", "Keluar"], R.tb.map(t => [t.tanggal, ket(t) + (tag(t) ? " [" + tag(t) + "]" : ""), rekNama(t), t.tipe === "masuk" ? t.jumlah : "", t.tipe !== "masuk" ? t.jumlah : ""]), { columnStyles: { 1: { cellWidth: 190 }, 3: { halign: "right" }, 4: { halign: "right" } } });
+  const n = doc.getNumberOfPages();
+  for (let i = 1; i <= n; i++) { doc.setPage(i); doc.setFontSize(8); doc.setTextColor(120, 130, 125); doc.text(txt("Catatan Keuangan" + (namaPemilik() ? " " + namaPemilik() : "") + " · halaman " + i + " dari " + n), 40, doc.internal.pageSize.getHeight() - 20); }
+  await simpanFile(namaFile(m, "pdf"), doc.output("blob"));
 }
 let toastT;
 function toast(msg) { let el = $(".toast"); if (!el) { el = document.createElement("div"); el.className = "toast"; el.setAttribute("role", "status"); document.body.appendChild(el); } el.textContent = msg; clearTimeout(toastT); toastT = setTimeout(() => el.remove(), 2600); }
