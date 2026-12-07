@@ -744,7 +744,7 @@ function vAset() {
   <section class="hero"><div class="lbl">Kekayaan bersih <button data-act="hide" aria-label="${S.hide ? "Tampilkan" : "Sembunyikan"} saldo">${ic(S.hide ? "eyeoff" : "eye")}</button></div><div class="big amt">${hid(rp(k.bersih))}</div>
     <div class="hero-row"><div><div class="k">Total aset</div><div class="v amt">${hid(rpJt(k.likuid + k.invest + k.emas + k.piutang))}</div></div><div><div class="k">Sisa utang</div><div class="v amt">${hid(rpJt(k.utang))}</div></div></div></section>
   <button class="btn block" data-act="add" data-list="akun">${ic("plus")}Tambah rekening</button>
-  ${groups.map(g => `<section class="card"><div class="card-h"><h2>${JENIS[g.j]}</h2>${g.j === "titipan" ? `</div><p class="note" style="margin:-8px 0 4px">Uang orang lain yang tersimpan di rekening-rekeningmu. Sudah termasuk di saldo rekening, jadi dikurangkan dari kas dan kekayaanmu. Ketuk untuk menyesuaikan jumlahnya.</p><div class="card-h" style="margin:0">` : ""}<span class="amt" style="font-weight:600">${hid(rp(sum(g.list, a => saldo(a))))}</span></div>${g.list.map(a => `<div class="row tap" data-act="nilai" data-id="${esc(a.id)}"><span class="ib ${a.darurat ? "dark" : ""}">${ic(a.darurat ? "shield" : JENIS_IC[a.jenis] || "tag")}</span><div class="main"><div class="t">${esc(a.nama)}</div><div class="s">${a.darurat ? "Dana darurat · " : ""}${!LIKUID.includes(a.jenis) && a.diperbarui ? "nilai per " + new Date(a.diperbarui).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" }) : "ketuk untuk ubah saldo"}</div></div><div class="r amt">${hid(rp(saldo(a)))}</div></div>`).join("")}</section>`).join("")}
+  ${groups.map(g => `<section class="card"><div class="card-h"><h2>${JENIS[g.j]}</h2>${g.j === "titipan" ? `</div><p class="note" style="margin:-8px 0 4px">Uang orang lain yang tersimpan di rekening-rekeningmu. Sudah termasuk di saldo rekening, jadi dikurangkan dari kas dan kekayaanmu. Ketuk untuk menyesuaikan jumlahnya. <a href="#rekap" style="font-weight:600">Lihat rekap & unduh</a></p><div class="card-h" style="margin:0">` : ""}<span class="amt" style="font-weight:600">${hid(rp(sum(g.list, a => saldo(a))))}</span></div>${g.list.map(a => `<div class="row tap" data-act="nilai" data-id="${esc(a.id)}"><span class="ib ${a.darurat ? "dark" : ""}">${ic(a.darurat ? "shield" : JENIS_IC[a.jenis] || "tag")}</span><div class="main"><div class="t">${esc(a.nama)}</div><div class="s">${a.darurat ? "Dana darurat · " : ""}${!LIKUID.includes(a.jenis) && a.diperbarui ? "nilai per " + new Date(a.diperbarui).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" }) : "ketuk untuk ubah saldo"}</div></div><div class="r amt">${hid(rp(saldo(a)))}</div></div>`).join("")}</section>`).join("")}
   <section class="card"><div class="card-h"><h2>Emas</h2><button class="link" data-act="emas">Ubah harga ${ic("right")}</button></div>
     <div class="row"><span class="ib" style="color:var(--gold)">${ic("coin")}</span><div class="main"><div class="t">${nf.format(emasGram())} gram</div><div class="s">${nf.format(e.gram)} g milik · ${nf.format(e.gramCicilan)} g masih dicicil</div></div><div class="r amt" style="color:var(--gold)">${e.harga ? hid(rp(k.emas)) : "–"}<small>${e.harga ? "buyback " + rp(e.harga) + "/g" : "harga belum diisi"}</small></div></div>
   </section>
@@ -1138,6 +1138,9 @@ $("#view").addEventListener("click", e => {
   else if (act === "tambahan") openTambahan();
   else if (act === "unduh-pdf") unduhPdf(S.bulan);
   else if (act === "unduh-csv") unduhCsv(S.bulan);
+  else if (act === "tit-periode") { S.titPeriode = b.dataset.p; render(); const el = $("#rekap-titipan"); if (el) el.scrollIntoView({ block: "start" }); }
+  else if (act === "tit-pdf") unduhTitipanPdf(b.dataset.id, S.titPeriode === "semua" ? null : S.bulan);
+  else if (act === "tit-csv") unduhTitipanCsv(b.dataset.id, S.titPeriode === "semua" ? null : S.bulan);
   else if (act === "add-utang") openUtang(null);
   else if (act === "edit-utang") { if (!e.target.closest("button")) openUtang(utangById(b.dataset.id)); }
   else if (act === "bayar-utang") { const u = utangById(b.dataset.id); if (u) { const out = u.arah !== "piutang"; openTx(null, { tipe: out ? "keluar" : "masuk", jumlah: sisaUtang(u), utang: u.id, catatan: (out ? "Bayar utang ke " : "Terima dari ") + u.nama }); } }
@@ -1201,10 +1204,57 @@ function vRekap() {
   <section class="card"><div class="card-h"><h2>Pengeluaran per pos</h2></div>${table(["Pos", "Anggaran", "Terpakai", "Sisa"], R.pos.filter(p => p.anggaran || p.real).map(p => tr([p.nama, p.anggaran, p.real, p.anggaran - p.real])).concat(R.luar.length ? [tr(["Di luar anggaran", 0, sum(R.luar, "jumlah"), -sum(R.luar, "jumlah")])] : []))}</section>
   ${R.luar.length ? `<section class="card"><div class="card-h"><h2>Di luar anggaran</h2></div>${table(["Keterangan", "Jumlah"], R.luar.map(t => tr([dLabel(t.tanggal).split(", ")[1] + " · " + ket(t), t.jumlah])))}</section>` : ""}
   <section class="card"><div class="card-h"><h2>Pemasukan</h2></div>${table(["Sumber", "Rencana", "Diterima"], R.pem.map(p => tr([p.nama, p.rencana, p.real])).concat(R.pemLain.map(t => tr([ket(t), 0, t.jumlah]))))}</section>
+  ${titipanList().map(a => { const T = titipanRekap(a, S.titPeriode === "semua" ? null : S.bulan); return `<section class="card" id="rekap-titipan"><div class="card-h"><h2>Rekap ${esc(a.nama)} saja</h2></div>
+    <div class="segbtn" style="grid-template-columns:1fr 1fr" role="group" aria-label="Periode rekap uang titipan"><button type="button" data-act="tit-periode" data-p="bulan" class="${S.titPeriode !== "semua" ? "on" : ""}">${esc(mLabel(S.bulan, true))}</button><button type="button" data-act="tit-periode" data-p="semua" class="${S.titPeriode === "semua" ? "on" : ""}">Semua waktu</button></div>
+    <div class="tiles" style="margin-top:12px"><div class="tile"><div class="k">Saldo awal</div><div class="v amt">${rp(T.awal)}</div></div><div class="tile"><div class="k">Saldo akhir</div><div class="v amt">${rp(T.akhir)}</div></div><div class="tile"><div class="k">Masuk</div><div class="v amt up">${rp(T.masuk)}</div></div><div class="tile"><div class="k">Dipakai</div><div class="v amt down">${rp(T.keluar)}</div></div></div>
+    <div class="btnrow"><button class="btn primary sm" data-act="tit-pdf" data-id="${esc(a.id)}">${ic("receipt")}Unduh PDF</button><button class="btn sm" data-act="tit-csv" data-id="${esc(a.id)}">${ic("list")}Unduh Excel (CSV)</button></div>
+    <p class="note">Berisi uang masuk dan uang yang dipakai, dengan saldo berjalan. Cocok untuk dilaporkan ke pemilik uangnya.</p></section>`; }).join("")}
   ${R.bos.map(b => `<section class="card"><div class="card-h"><h2>${esc(b.a.nama)}</h2></div>${table(["", "Jumlah"], [tr(["Saldo awal bulan", b.awal]), tr(["Masuk", b.masuk]), tr(["Dipakai", b.keluar]), tr(["Saldo akhir", b.akhir])])}
     ${table(["Tanggal · keterangan", "Masuk", "Keluar"], b.txs.map(t => tr([dLabel(t.tanggal).split(", ")[1] + " · " + (t.catatan || posNama(t)) + " · " + (akunById(t.akun) || {}).nama, t.tipe === "masuk" ? t.jumlah : 0, t.tipe === "keluar" ? t.jumlah : 0])))}</section>`).join("")}
   <section class="card"><div class="card-h"><h2>Semua transaksi (${R.tb.length})</h2></div>${table(["Tanggal · keterangan", "Masuk", "Keluar"], R.tb.map(t => tr([dLabel(t.tanggal).split(", ")[1] + " · " + ket(t) + " · " + rekNama(t) + (tag(t) ? " [" + tag(t) + "]" : ""), t.tipe === "masuk" ? t.jumlah : 0, t.tipe === "keluar" ? t.jumlah : t.tipe === "transfer" ? t.jumlah : 0])))}</section>
   </div>`;
+}
+S.titPeriode = "bulan";
+function titipanRekap(a, m) {
+  const eff = t => t.tipe === "masuk" ? t.jumlah : t.tipe === "keluar" ? -t.jumlah : 0;
+  const counted = t => (t.titipan === a.id || t.akun === a.id) && (Number(t.dibuat) || 0) > (Number(a.diperbarui) || 0);
+  const asc = arr => arr.slice().sort((x, y) => (x.tanggal || "").localeCompare(y.tanggal || "") || (x.dibuat || 0) - (y.dibuat || 0));
+  let txs, awal, periode;
+  if (m) { txs = asc(S.tx.filter(t => counted(t) && t.tanggal.slice(0, 7) === m)); awal = saldo(a) - sum(S.tx.filter(t => counted(t) && t.tanggal >= m + "-01"), eff); periode = mLabel(m, true); }
+  else { txs = asc(S.tx.filter(counted)); awal = Number(a.saldo) || 0; const d = a.diperbarui ? new Date(a.diperbarui) : null; periode = "Semua catatan" + (d ? " sejak " + d.getDate() + " " + BLN_L[d.getMonth()] + " " + d.getFullYear() : ""); }
+  let run = awal; const rows = txs.map(t => { run += eff(t); return { t, saldo: run }; });
+  return { a, periode, awal, masuk: sum(txs.filter(t => t.tipe === "masuk"), "jumlah"), keluar: sum(txs.filter(t => t.tipe === "keluar"), "jumlah"), akhir: run, rows };
+}
+async function unduhTitipanPdf(id, m) {
+  const a = akunById(id); if (!a) return;
+  toast("Menyiapkan PDF…");
+  try { await loadScript("https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"); await loadScript("https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js"); }
+  catch (e) { toast("Pembuat PDF tidak bisa dimuat. Periksa koneksi lalu coba lagi."); return; }
+  const T = titipanRekap(a, m), { jsPDF } = window.jspdf, doc = new jsPDF({ unit: "pt", format: "a4" }), W = doc.internal.pageSize.getWidth();
+  const txt = s => String(s ?? "").replace(/→/g, "ke").replace(/−/g, "-").replace(/[^\x20-\x7E\u00A0-\u00FF–—·]/g, ""), R$ = n => txt(rp(n));
+  doc.setFillColor(24, 51, 39); doc.rect(0, 0, W, 78, "F"); doc.setTextColor(255, 255, 255);
+  doc.setFont("helvetica", "bold"); doc.setFontSize(18); doc.text(txt("Rekap " + a.nama), 40, 38);
+  doc.setFont("helvetica", "normal"); doc.setFontSize(11); doc.text(txt(T.periode + " · dipegang oleh " + (namaPemilik() || "-") + " · dibuat " + dLabel(todayStr())), 40, 58);
+  const base = { theme: "grid", margin: { left: 40, right: 40 }, styles: { font: "helvetica", fontSize: 9, cellPadding: 4, lineColor: [220, 228, 222], lineWidth: 0.5, textColor: [20, 30, 25] }, headStyles: { fillColor: [227, 242, 231], textColor: [24, 51, 39], fontStyle: "bold" } };
+  doc.setTextColor(24, 51, 39); doc.setFont("helvetica", "bold"); doc.setFontSize(12.5); doc.text("Ringkasan", 40, 100);
+  doc.autoTable(Object.assign({}, base, { startY: 108, head: [["", "Jumlah"]], body: [["Saldo awal", R$(T.awal)], ["Uang masuk", R$(T.masuk)], ["Uang dipakai", R$(T.keluar)], ["Saldo akhir", R$(T.akhir)]], columnStyles: { 1: { halign: "right" } }, didParseCell: d => { if (d.section === "head" && d.column.index === 1) d.cell.styles.halign = "right"; } }));
+  let y = doc.lastAutoTable.finalY + 26;
+  doc.setTextColor(24, 51, 39); doc.setFont("helvetica", "bold"); doc.setFontSize(12.5); doc.text(txt("Rincian (" + T.rows.length + " transaksi)"), 40, y);
+  doc.autoTable(Object.assign({}, base, { startY: y + 8, head: [["Tanggal", "Keterangan", "Rekening", "Masuk", "Keluar", "Saldo"]],
+    body: T.rows.length ? T.rows.map(r => [r.t.tanggal, txt(r.t.catatan || posNama(r.t)), txt((akunById(r.t.akun) || {}).nama || ""), r.t.tipe === "masuk" ? R$(r.t.jumlah) : "", r.t.tipe === "keluar" ? R$(r.t.jumlah) : "", R$(r.saldo)]) : [["", "Tidak ada transaksi", "", "", "", ""]],
+    columnStyles: { 1: { cellWidth: 170 }, 3: { halign: "right" }, 4: { halign: "right" }, 5: { halign: "right" } },
+    didParseCell: d => { if (d.section === "head" && d.column.index >= 3) d.cell.styles.halign = "right"; } }));
+  const n = doc.getNumberOfPages();
+  for (let i = 1; i <= n; i++) { doc.setPage(i); doc.setFontSize(8); doc.setTextColor(120, 130, 125); doc.text(txt("Rekap " + a.nama + " · halaman " + i + " dari " + n), 40, doc.internal.pageSize.getHeight() - 20); }
+  await simpanFile("Rekap " + a.nama.replace(/[()]/g, "").trim() + " " + (m ? mLabel(m, true) : "semua") + ".pdf", doc.output("blob"));
+}
+function unduhTitipanCsv(id, m) {
+  const a = akunById(id); if (!a) return;
+  const T = titipanRekap(a, m), q = v => { const s = String(v ?? ""); return /[;"\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+  const rows = [["Tanggal", "Keterangan", "Rekening", "Masuk", "Keluar", "Saldo"], ["", "Saldo awal", "", "", "", T.awal]];
+  T.rows.forEach(r => rows.push([r.t.tanggal, r.t.catatan || posNama(r.t), (akunById(r.t.akun) || {}).nama || "", r.t.tipe === "masuk" ? r.t.jumlah : "", r.t.tipe === "keluar" ? r.t.jumlah : "", r.saldo]));
+  rows.push(["", "Saldo akhir", "", T.masuk, T.keluar, T.akhir]);
+  simpanFile("Rekap " + a.nama.replace(/[()]/g, "").trim() + " " + (m ? mLabel(m, true) : "semua") + ".csv", "\ufeff" + rows.map(r => r.map(q).join(";")).join("\r\n"));
 }
 const loadScript = src => new Promise((ok, fail) => { if (document.querySelector(`script[src="${src}"]`)) return ok(); const s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = () => fail(new Error("load")); document.head.appendChild(s); });
 async function simpanFile(filename, data) {
