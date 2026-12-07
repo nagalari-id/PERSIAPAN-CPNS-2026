@@ -325,7 +325,7 @@ const TJ_COL = { darurat: "var(--s-dd)", liburan: "var(--s-libur)", nikah: "var(
 function posIcon(nama, tipe) {
   const n = String(nama || "").toLowerCase();
   if (tipe === "masuk") return /makan/.test(n) ? "food" : "gift";
-  const map = [[/makan|food|resto/, "food"], [/bensin|bbm|parkir|transport/, "fuel"], [/kopi|coffee/, "coffee"], [/ortu|orang tua|keluarga|sedekah|zakat/, "heart"], [/cicil|angsur|kredit/, "card"], [/pulsa|kuota|internet/, "phone"], [/icloud|google one|drive/, "cloud"], [/youtube|netflix|spotify|langganan/, "play"], [/reksa|invest|saham|emas/, "trend"], [/potong|cbb|iuran|pajak/, "receipt"], [/liburan|wisata/, "plane"]];
+  const map = [[/makan|food|resto/, "food"], [/bensin|bbm|parkir|transport/, "fuel"], [/kopi|coffee/, "coffee"], [/ortu|orang tua|keluarga|sedekah|zakat/, "heart"], [/cicil|angsur|kredit/, "card"], [/pulsa|kuota|internet/, "phone"], [/icloud|google one|drive/, "cloud"], [/youtube|netflix|spotify|langganan/, "play"], [/reksa|invest|saham|emas/, "trend"], [/potong|cbb|iuran|pajak|admin|top ?up|biaya/, "receipt"], [/liburan|wisata/, "plane"]];
   for (const [re, i] of map) if (re.test(n)) return i;
   return "tag";
 }
